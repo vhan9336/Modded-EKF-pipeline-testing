@@ -1,0 +1,1091 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>High-Rate State Estimation</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          fontFamily: { sans: ["Tahoma", "Arial", "sans-serif"], mono: ["Lucida Console", "Consolas", "monospace"] },
+          colors: { ink: "#1c2733", paper: "#f3f6f9", line: "#d9e1e8", standard: "#365b7d", optimized: "#087e7b", sensor: "#b36b15" }
+        }
+      }
+    };
+  </script>
+  <style>
+    :root {
+      color-scheme: light;
+      --win-desktop: #f8fafc;
+      --win-face: #f8fafc;
+      --win-white: #ffffff;
+      --win-shadow: #cbd5e1;
+      --win-dark: #64748b;
+      --win-title: #f8fafc;
+      --win-title-light: #334155;
+      --win-text: #0f172a;
+      --win-muted: #475569;
+      --win-standard: #0645ad;
+      --win-optimized: #087e7b;
+      --graph-optimized: #007a5e;
+      --win-grid: #c5c5c5;
+    }
+
+    * { box-sizing: border-box; }
+
+    body.win-desktop {
+      min-height: 100vh;
+      margin: 0;
+      padding: 18px;
+      background: var(--win-desktop);
+      color: var(--win-text);
+      font: 13px/1.4 Tahoma, Arial, sans-serif;
+    }
+
+    .app-window {
+      width: 100%;
+      max-width: 1680px;
+      margin: 0 auto;
+      padding: 2px;
+      border: 1px solid var(--win-dark);
+      outline: 1px solid var(--win-white);
+      background: var(--win-face);
+      box-shadow: inset 1px 1px var(--win-white), inset -1px -1px var(--win-shadow);
+    }
+
+    .app-header { margin: 0; }
+
+    .titlebar {
+      display: flex;
+      min-height: 32px;
+      align-items: center;
+      gap: 7px;
+      padding: 4px 7px;
+      border-bottom: 1px solid var(--win-shadow);
+      background: var(--win-title);
+      color: var(--win-text);
+    }
+
+    .titlebar-icon {
+      display: inline-flex;
+      width: 21px;
+      height: 21px;
+      flex: 0 0 21px;
+      align-items: center;
+      justify-content: center;
+      border: 1px solid var(--win-shadow);
+      background: var(--win-white);
+      color: var(--win-text);
+      font: bold 9px Tahoma, Arial, sans-serif;
+    }
+
+    .app-window .titlebar h1 {
+      margin: 0;
+      color: var(--win-text);
+      font-size: 14px;
+      font-weight: 700;
+      letter-spacing: 0;
+      line-height: 21px;
+    }
+
+    .titlebar-context {
+      margin-left: auto;
+      color: var(--win-muted);
+      font-size: 11px;
+    }
+
+    .toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px 14px;
+      margin-bottom: 8px;
+      padding: 8px;
+      border-bottom: 1px solid var(--win-shadow);
+      background: var(--win-face);
+    }
+
+    .toolbar-description {
+      max-width: 340px;
+      margin: 0;
+      color: var(--win-muted);
+      font-size: 12px;
+      line-height: 1.4;
+    }
+
+    .toolbar-controls {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: flex-end;
+      gap: 6px;
+      margin-left: auto;
+    }
+
+    .control-group { display: flex; flex-direction: column; gap: 2px; }
+
+    .app-window .control-group label,
+    .app-window .toggle-control {
+      color: var(--win-muted);
+      font-size: 11px;
+      font-weight: 700;
+    }
+
+    .app-window .classic-select,
+    .app-window .classic-button,
+    .app-window .toggle-control {
+      min-height: 27px;
+      border-radius: 0;
+      border-top: 1px solid var(--win-white);
+      border-left: 1px solid var(--win-white);
+      border-right: 1px solid var(--win-dark);
+      border-bottom: 1px solid var(--win-dark);
+      background: var(--win-white);
+      color: var(--win-text);
+      box-shadow: 1px 1px 0 var(--win-shadow);
+      font: 12px Tahoma, Arial, sans-serif;
+    }
+
+    .app-window .classic-select {
+      min-width: 140px;
+      padding: 3px 22px 3px 6px;
+      outline: none;
+    }
+
+    .app-window .toggle-control {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 3px 7px;
+      font-weight: 400;
+      white-space: nowrap;
+    }
+
+    .app-window .toggle-control input {
+      width: 13px;
+      height: 13px;
+      margin: 0;
+      accent-color: #0369a1;
+    }
+
+    .app-window .classic-button {
+      padding: 4px 9px;
+      cursor: pointer;
+    }
+
+    .app-window .classic-button:hover,
+    .app-window .classic-select:hover,
+    .app-window .toggle-control:hover { background: #f1f5f9; }
+
+    .app-window .classic-button-primary {
+      border-top-color: #64748b;
+      border-left-color: #64748b;
+      border-right-color: #0f172a;
+      border-bottom-color: #0f172a;
+      background: #1e293b;
+      color: var(--win-white);
+    }
+
+    .app-window .classic-button-primary:hover { background: #334155; }
+
+    .app-window .classic-button:active {
+      border-top-color: var(--win-dark);
+      border-left-color: var(--win-dark);
+      border-right-color: var(--win-white);
+      border-bottom-color: var(--win-white);
+      box-shadow: inset 1px 1px var(--win-shadow);
+    }
+
+    .app-window .classic-button:focus-visible,
+    .app-window .classic-select:focus-visible,
+    .app-window .toggle-control:focus-within {
+      outline: 2px solid #1d4ed8;
+      outline-offset: 2px;
+    }
+
+    .app-window .workspace-grid { gap: 8px; }
+    .app-window .results-sidebar { gap: 8px; }
+    .app-window [hidden] { display: none !important; }
+
+    .view-tabs {
+      display: flex;
+      gap: 2px;
+      margin: 0 8px 8px;
+      border-bottom: 1px solid var(--win-shadow);
+    }
+
+    .app-window .view-tab {
+      min-height: 29px;
+      padding: 5px 10px;
+      border: 1px solid transparent;
+      border-bottom: 0;
+      background: transparent;
+      color: var(--win-muted);
+      font: 12px Tahoma, Arial, sans-serif;
+      cursor: pointer;
+    }
+
+    .app-window .view-tab[aria-selected="true"] {
+      margin-bottom: -1px;
+      border-color: var(--win-shadow);
+      background: var(--win-white);
+      color: var(--win-text);
+      font-weight: 700;
+    }
+
+    .app-window .view-tab:focus-visible {
+      outline: 2px solid #1d4ed8;
+      outline-offset: 2px;
+    }
+
+    .model-workspace { padding: 0 8px 8px; }
+    .model-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+    .model-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+    .key-highlights { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+    .highlight-item { min-width: 0; padding: 8px; border-left: 3px solid var(--win-optimized); background: #f8fafc; }
+    .highlight-value { display: block; color: var(--win-optimized); font-size: 15px; font-weight: 700; line-height: 1.3; }
+    .highlight-copy { margin: 3px 0 0; color: var(--win-muted); font-size: 11px; line-height: 1.45; }
+    .model-panel { min-width: 0; }
+    .model-code {
+      max-height: 500px;
+      overflow: auto;
+      margin: 10px 0 0;
+      padding: 9px;
+      border: 1px solid #cbd5e1;
+      background: #f8fafc;
+      color: #172033;
+      font: 11px/1.5 "Lucida Console", Consolas, monospace;
+      tab-size: 4;
+      white-space: pre;
+    }
+    .model-explanation { margin-top: 10px; }
+    .equation-line {
+      display: block;
+      overflow-x: auto;
+      padding: 4px 0;
+      color: #172033;
+      font: 12px/1.6 "Lucida Console", Consolas, monospace;
+      white-space: nowrap;
+    }
+    .innovation-list { margin: 5px 0 0; padding-left: 18px; color: var(--win-muted); }
+    .innovation-list li + li { margin-top: 4px; }
+
+    .app-window .panel {
+      border: 1px solid #cbd5e1;
+      border-radius: 0;
+      background: var(--win-white);
+      padding: 8px;
+      box-shadow: inset 1px 1px var(--win-white);
+    }
+
+    .app-window .panel h2,
+    .app-window .panel h3,
+    .section-caption h2 {
+      color: var(--win-text);
+      font-family: Tahoma, Arial, sans-serif;
+      letter-spacing: 0;
+    }
+
+    .app-window .panel p,
+    .app-window .section-caption p { color: var(--win-muted); }
+
+    .plot-surface {
+      overflow: hidden;
+      border: 1px solid #cbd5e1;
+      background: var(--win-white);
+      box-shadow: inset 1px 1px var(--win-dark);
+    }
+
+    .app-window .rmse-callout { border-color: var(--win-optimized); }
+    .app-window .rmse-gain { color: var(--win-optimized); font-family: Tahoma, Arial, sans-serif; }
+    .app-window .optimized-text { color: var(--win-optimized); }
+    .app-window .standard-marker,
+    .app-window .optimized-marker {
+      display: block;
+      border: 1px solid var(--win-white);
+      outline: 1px solid var(--win-dark);
+    }
+    .app-window .standard-marker { background: var(--win-standard); }
+    .app-window .optimized-marker { background: var(--graph-optimized); }
+
+    .app-window .metrics-table { width: 100%; border-collapse: collapse; }
+    .app-window .metrics-table thead { background: #f1f5f9; }
+    .app-window .metrics-table th,
+    .app-window .metrics-table td { border-bottom: 1px solid #d9e1e8; padding: 5px 6px; }
+    .app-window .metrics-table tbody tr:nth-child(even) { background: #f8fafc; }
+    .app-window .metrics-table tbody td:last-child { color: var(--win-optimized); }
+
+    .app-window .request-status { color: #be123c; }
+    canvas { display: block; width: 100%; height: 100%; }
+    select { background-image: none; }
+
+    @media (max-width: 640px) {
+      body.win-desktop { padding: 0; }
+      .app-window { border-right: 0; border-left: 0; outline: 0; }
+      .toolbar { align-items: stretch; }
+      .toolbar-description { max-width: none; }
+      .toolbar-controls { width: 100%; margin-left: 0; }
+      .app-window .classic-select { min-width: 0; max-width: 100%; }
+      .titlebar-context { display: none; }
+      .model-grid { grid-template-columns: minmax(0, 1fr); }
+      .key-highlights { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .model-toolbar { align-items: flex-start; }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after { scroll-behavior: auto !important; transition-duration: 0.01ms !important; }
+    }
+  </style>
+</head>
+<body class="win-desktop">
+  <main class="app-window">
+    <header class="app-header">
+      <div class="titlebar">
+        <span class="titlebar-icon" aria-hidden="true">EKF</span>
+        <h1>High-rate state estimation</h1>
+        <span class="titlebar-context">Live estimator comparison</span>
+      </div>
+      <div class="toolbar" id="liveToolbar">
+        <p class="toolbar-description">Compare position error and per-update processing time for the standard and optimized estimators.</p>
+        <div class="toolbar-controls">
+        <div class="control-group">
+          <label class="text-xs font-medium text-slate-600" for="path">Motion profile</label>
+          <select id="path" class="classic-select">
+            <option>Figure Eight</option>
+            <option>Circle</option>
+            <option>Wide S-Curve</option>
+            <option>Rounded Square</option>
+          </select>
+        </div>
+        <div class="control-group">
+          <label class="text-xs font-medium text-slate-600" for="viewMode">Plot range</label>
+          <select id="viewMode" class="classic-select">
+            <option value="recent" selected>Recent segment (3 s)</option>
+            <option value="track">Track detail</option>
+            <option value="full">Full extent</option>
+          </select>
+        </div>
+        <label class="toggle-control">
+          <input id="benchmark" type="checkbox">
+          Reported average metrics
+        </label>
+        <button id="glitch" class="classic-button classic-button-primary">Inject outlier</button>
+        <button id="stress" class="classic-button">Apply maneuver stress</button>
+        </div>
+      </div>
+    </header>
+
+    <nav class="view-tabs" role="tablist" aria-label="Dashboard views">
+      <button id="liveTab" class="view-tab" type="button" role="tab"
+        aria-selected="true" aria-controls="livePanel" tabindex="0">Live comparison</button>
+      <button id="modelsTab" class="view-tab" type="button" role="tab"
+        aria-selected="false" aria-controls="modelsPanel" tabindex="-1">Model source</button>
+    </nav>
+
+    <section id="livePanel" class="workspace-grid grid gap-5 xl:grid-cols-[minmax(0,1fr)_310px]"
+      role="tabpanel" aria-labelledby="liveTab" tabindex="0">
+      <div class="min-w-0">
+        <section class="panel error-panel mb-4">
+          <div class="flex flex-col gap-1 sm:flex-row sm:items-baseline sm:justify-between">
+            <div>
+              <h2 class="text-sm font-semibold text-slate-900">Position error over time</h2>
+              <p class="mt-0.5 text-xs text-slate-600">Distance from each estimate to the same reference, in metres.</p>
+            </div>
+            <div class="rmse-callout flex items-baseline gap-2 border-l-2 pl-2">
+              <span id="rmseGain" class="rmse-gain text-2xl font-semibold leading-none">0%</span>
+              <span id="rmseDirection" class="text-xs font-medium text-slate-700">lower RMSE</span>
+            </div>
+          </div>
+          <p id="comparisonSummary" class="mt-2 text-xs font-medium text-slate-800" aria-live="polite"></p>
+          <div class="plot-surface mt-2 h-[230px] sm:h-[270px]">
+            <canvas id="errorCanvas" aria-label="Standard and optimized position error over the recent history"></canvas>
+          </div>
+          <p class="mt-1 text-xs leading-5 text-slate-600">Both estimates use the same sample window and vertical scale. Step jitter is the average change in position error between adjacent samples.</p>
+        </section>
+        <div class="section-caption mb-2 flex flex-wrap items-baseline justify-between gap-2">
+          <h2 class="text-base font-semibold text-slate-900">Trajectory comparison</h2>
+          <p id="viewDescription" class="text-xs text-slate-600">Both panels use the same scale, framed by the reference trajectory.</p>
+        </div>
+        <div class="grid gap-3 lg:grid-cols-2">
+          <article class="panel trajectory-panel min-w-0">
+            <div class="mb-2 flex items-start justify-between gap-3">
+              <div>
+                <h3 class="text-sm font-semibold text-slate-900">Standard EKF</h3>
+                <p class="mt-0.5 text-xs leading-5 text-slate-600">Full-matrix covariance update</p>
+              </div>
+              <span class="standard-marker mt-1 h-2.5 w-2.5 shrink-0" aria-hidden="true"></span>
+            </div>
+            <div class="plot-surface h-[390px] sm:h-[460px]"><canvas id="standardCanvas" aria-label="Standard EKF trajectory plot"></canvas></div>
+            <p id="standardViewStatus" class="mt-1 min-h-5 text-xs text-slate-600" aria-live="polite"></p>
+          </article>
+          <article class="panel trajectory-panel min-w-0">
+            <div class="mb-2 flex items-start justify-between gap-3">
+              <div>
+                <h3 class="text-sm font-semibold text-slate-900">Optimized estimator</h3>
+                <p class="mt-0.5 text-xs leading-5 text-slate-600">Analytical 2 × 2 inverse and scalar update</p>
+              </div>
+              <span class="optimized-marker mt-1 h-2.5 w-2.5 shrink-0" aria-hidden="true"></span>
+            </div>
+            <div class="plot-surface h-[390px] sm:h-[460px]"><canvas id="optimizedCanvas" aria-label="Optimized estimator trajectory plot"></canvas></div>
+            <p id="optimizedViewStatus" class="mt-1 min-h-5 text-xs text-slate-600" aria-live="polite"></p>
+          </article>
+        </div>
+      </div>
+
+      <aside class="results-sidebar grid content-start gap-5 border-t border-slate-300 pt-4 sm:grid-cols-2 xl:grid-cols-1 xl:border-l xl:border-t-0 xl:pl-5 xl:pt-0">
+        <section class="panel performance-panel">
+          <h2 class="text-sm font-semibold text-slate-900">Performance results</h2>
+          <div class="mt-3 overflow-x-auto">
+            <table class="metrics-table text-left text-xs">
+              <thead>
+                <tr class="border-b border-slate-300 text-slate-600">
+                  <th scope="col" class="py-2 pr-2 font-medium">Measure</th>
+                  <th scope="col" class="px-1.5 py-2 text-right font-medium">Standard</th>
+                  <th scope="col" class="py-2 pl-1.5 text-right font-medium">Optimized</th>
+                </tr>
+              </thead>
+              <tbody class="font-mono text-slate-800">
+                <tr class="border-b border-slate-200">
+                  <th scope="row" class="py-2 pr-2 font-sans font-medium text-slate-600">Mean step latency</th>
+                  <td id="standardMs" class="whitespace-nowrap px-1.5 py-2 text-right">0.0000 ms</td>
+                  <td id="optimizedMs" class="whitespace-nowrap py-2 pl-1.5 text-right text-optimized">0.0000 ms</td>
+                </tr>
+                <tr class="border-b border-slate-200">
+                  <th scope="row" class="py-2 pr-2 font-sans font-medium text-slate-600">Total runtime</th>
+                  <td id="standardRuntime" class="whitespace-nowrap px-1.5 py-2 text-right">0.0000 ms</td>
+                  <td id="optimizedRuntime" class="whitespace-nowrap py-2 pl-1.5 text-right text-optimized">0.0000 ms</td>
+                </tr>
+                <tr class="border-b border-slate-200">
+                  <th scope="row" class="py-2 pr-2 font-sans font-medium text-slate-600">Position RMSE</th>
+                  <td id="standardRmse" class="whitespace-nowrap px-1.5 py-2 text-right">0.0000 m</td>
+                  <td id="optimizedRmse" class="whitespace-nowrap py-2 pl-1.5 text-right text-optimized">0.0000 m</td>
+                </tr>
+                <tr class="border-b border-slate-200">
+                  <th scope="row" class="py-2 pr-2 font-sans font-medium text-slate-600">Step jitter</th>
+                  <td id="standardJitter" class="whitespace-nowrap px-1.5 py-2 text-right">0.0000 m/update</td>
+                  <td id="optimizedJitter" class="whitespace-nowrap py-2 pl-1.5 text-right text-optimized">0.0000 m/update</td>
+                </tr>
+                <tr>
+                  <th scope="row" class="py-2 pr-2 font-sans font-medium text-slate-600">Current error</th>
+                  <td id="standardError" class="whitespace-nowrap px-1.5 py-2 text-right">0.000 m</td>
+                  <td id="optimizedError" class="whitespace-nowrap py-2 pl-1.5 text-right text-optimized">0.000 m</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <p id="benchmarkNote" class="mt-2 text-xs leading-5 text-slate-600">Mean step latency averages the last 80 model calls. Total runtime sums model calls since reset; simulation and rendering time are excluded.</p>
+        </section>
+
+        <section class="panel screening-panel border-t border-slate-300 pt-4 sm:border-t-0 sm:pt-0 xl:border-t xl:pt-4">
+          <h2 class="text-sm font-semibold text-slate-900">Innovation screening</h2>
+          <p id="gateStatus" class="mt-2 text-sm font-semibold text-optimized">Measurement accepted</p>
+          <dl class="mt-3 grid grid-cols-2 gap-x-3 gap-y-2 text-xs">
+            <div><dt class="text-slate-600">Residual magnitude</dt><dd id="residual" class="mt-1 font-mono font-medium text-slate-900">0.000 m</dd></div>
+            <div><dt class="text-slate-600">Gate radius</dt><dd class="mt-1 font-mono font-medium text-slate-900">2.500 m</dd></div>
+            <div><dt class="text-slate-600">Accepted samples</dt><dd id="accepted" class="mt-1 font-mono font-medium text-slate-900">0</dd></div>
+            <div><dt class="text-slate-600">Rejected samples</dt><dd id="rejected" class="mt-1 font-mono font-medium text-slate-900">0</dd></div>
+          </dl>
+        </section>
+
+        <section class="panel run-details-panel border-t border-slate-300 pt-4 sm:col-span-2 xl:col-span-1">
+          <h2 class="text-sm font-semibold text-slate-900">Run details</h2>
+          <dl class="mt-3 grid grid-cols-2 gap-x-3 gap-y-2 text-xs">
+            <div><dt class="text-slate-600">Sample</dt><dd id="frame" class="mt-1 font-mono font-medium text-slate-900">0</dd></div>
+            <div><dt class="text-slate-600">Motion profile</dt><dd id="pathName" class="mt-1 font-medium text-slate-900">Figure Eight</dd></div>
+            <div class="col-span-2"><dt class="text-slate-600">Metric source</dt><dd id="source" class="mt-1 font-medium leading-5 text-slate-900">Live synthetic trajectory</dd></div>
+          </dl>
+        </section>
+      </aside>
+    </section>
+    <section id="modelsPanel" class="model-workspace" role="tabpanel"
+      aria-labelledby="modelsTab" tabindex="0" hidden>
+      <div class="model-toolbar">
+        <div>
+          <h2 class="text-sm font-semibold text-slate-900">Python model source</h2>
+          <p class="mt-1 text-xs leading-5 text-slate-600">Source is read from this workspace; the live comparison runs the Java backend.</p>
+        </div>
+        <label class="toggle-control">
+          <input id="equationView" type="checkbox"
+            aria-controls="standardCode optimizedCode standardExplanation optimizedExplanation">
+          Equations and plain-language view
+        </label>
+      </div>
+      <section class="panel mb-2" aria-labelledby="highlightHeading">
+        <h3 id="highlightHeading" class="text-sm font-semibold text-slate-900">Reported results and key advances</h3>
+        <div class="key-highlights mt-2">
+          <div class="highlight-item">
+            <span class="highlight-value">90% lower</span>
+            <p class="highlight-copy">step latency: 0.200 ms vs 0.020 ms</p>
+          </div>
+          <div class="highlight-item">
+            <span class="highlight-value">67% lower</span>
+            <p class="highlight-copy">position RMSE: 0.30 m vs 0.10 m</p>
+          </div>
+          <div class="highlight-item">
+            <span class="highlight-value">Innovation gate</span>
+            <p class="highlight-copy">Rejects outliers beyond 2.5 m and reacquires after consistent nearby readings.</p>
+          </div>
+          <div class="highlight-item">
+            <span class="highlight-value">Closed-form gain</span>
+            <p class="highlight-copy">Uses S = H P⁻ Hᵀ + R and K = P⁻ Hᵀ S⁻¹; the 2 × 2 inverse avoids a general O(n³) inversion.</p>
+          </div>
+        </div>
+        <p class="mt-2 text-xs leading-5 text-slate-600">The reductions are calculated from the reported averages above; live synthetic results vary by motion profile.</p>
+      </section>
+      <p id="modelSourceStatus" class="request-status min-h-5 text-xs" role="status" aria-live="polite"></p>
+      <div id="modelGrid" class="model-grid">
+        <article class="panel model-panel">
+          <h3 class="text-sm font-semibold text-slate-900">Standard EKF</h3>
+          <p class="mt-1 text-xs leading-5 text-slate-600">Constant-velocity reference with conventional full-matrix Kalman updates.</p>
+          <p class="mt-1 font-mono text-[11px] text-slate-500">src/models/EKF.py</p>
+          <section class="mt-3 border-t border-slate-200 pt-2">
+            <h4 class="text-xs font-semibold text-slate-800">Method</h4>
+            <ul class="innovation-list text-xs">
+              <li>Tracks position and velocity in Cartesian coordinates.</li>
+              <li>Uses matrix multiplication and a general matrix inverse for each update.</li>
+            </ul>
+          </section>
+          <pre id="standardCode" class="model-code" tabindex="0"><code>Loading Python source…</code></pre>
+          <div id="standardExplanation" class="model-explanation" hidden>
+            <h4 class="text-xs font-semibold text-slate-800">Equations</h4>
+            <code class="equation-line">x⁻ₖ = F xₖ₋₁</code>
+            <code class="equation-line">P⁻ₖ = F Pₖ₋₁ Fᵀ + Q</code>
+            <code class="equation-line">yₖ = zₖ − H x⁻ₖ;  Sₖ = H P⁻ₖ Hᵀ + R</code>
+            <code class="equation-line">Kₖ = P⁻ₖ Hᵀ Sₖ⁻¹</code>
+            <code class="equation-line">xₖ = x⁻ₖ + Kₖ yₖ;  Pₖ = (I − Kₖ H) P⁻ₖ</code>
+            <h4 class="mt-3 text-xs font-semibold text-slate-800">In plain language</h4>
+            <p class="mt-1 text-xs leading-5 text-slate-600">Predicts position and velocity using a constant-velocity model. It then compares the predicted position with the sensor reading and blends the two according to their uncertainty. This is the reference implementation; it does not add turn-rate adaptation or outlier recovery.</p>
+          </div>
+        </article>
+
+        <article class="panel model-panel">
+          <h3 class="text-sm font-semibold text-slate-900">Optimized EKF</h3>
+          <p class="mt-1 text-xs leading-5 text-slate-600">Turn-aware kinematics with sparse scalar covariance operations.</p>
+          <p class="mt-1 font-mono text-[11px] text-slate-500">src/models/OptEKF.py</p>
+          <section class="mt-3 border-t border-slate-200 pt-2">
+            <h4 class="text-xs font-semibold text-slate-800">Key optimizations</h4>
+            <ul class="innovation-list text-xs">
+              <li>Integrates a constant-turn circular arc within each prediction step.</li>
+              <li>Uses the innovation equation and a closed-form 2 × 2 inverse, avoiding a general-purpose matrix inversion.</li>
+              <li>Adapts measurement weighting and turn response to estimated sensor noise.</li>
+              <li>Rejects large isolated residuals and reacquires after consistent nearby readings.</li>
+            </ul>
+          </section>
+          <pre id="optimizedCode" class="model-code" tabindex="0"><code>Loading Python source…</code></pre>
+          <div id="optimizedExplanation" class="model-explanation" hidden>
+            <h4 class="text-xs font-semibold text-slate-800">Equations</h4>
+            <code class="equation-line">S = H P⁻ Hᵀ + R</code>
+            <code class="equation-line">K = P⁻ Hᵀ S⁻¹</code>
+            <code class="equation-line">h = ω Δt / 2;  s(h) = sin(h) / h</code>
+            <code class="equation-line">Δx = v Δt s(h) cos(θ + h)</code>
+            <code class="equation-line">Δy = v Δt s(h) sin(θ + h)</code>
+            <code class="equation-line">θ⁻ₖ = wrap(θₖ₋₁ + ω Δt)</code>
+            <code class="equation-line">Rₖ ← Rₖ + α (R̂ₖ − Rₖ)</code>
+            <code class="equation-line">‖zₖ − p⁻ₖ‖² &gt; 6.25 ⇒ reject measurement</code>
+            <h4 class="mt-3 text-xs font-semibold text-slate-800">In plain language</h4>
+            <p class="mt-1 text-xs leading-5 text-slate-600">Predicts motion along the arc implied by current speed, heading, and turn rate instead of assuming a straight step. It estimates measurement noise from the residual, uses that estimate to tune measurement trust and turn responsiveness, and screens large jumps. Three consecutive rejected readings that remain close to one another trigger track reacquisition.</p>
+          </div>
+        </article>
+      </div>
+    </section>
+    <p id="requestStatus" class="request-status mt-3 min-h-5 text-xs" role="status" aria-live="polite"></p>
+  </main>
+
+  <script>
+    const state = {
+      latest: null,
+      activeView: "live",
+      modelSourcesLoaded: false,
+      modelSourcesLoading: false
+    };
+    const colors = {
+      truth: "#555555",
+      measurement: "#a04b00",
+      standard: "#0645ad",
+      optimized: "#007a5e",
+      grid: "#c5c5c5",
+      text: "#303030"
+    };
+
+    function post(path, body = {}) {
+      fetch(path, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)})
+        .then(response => {
+          if (!response.ok) throw new Error(`Request failed (${response.status})`);
+          document.getElementById("requestStatus").textContent = "";
+          refresh();
+        })
+        .catch(error => {
+          document.getElementById("requestStatus").textContent = error.message;
+        });
+    }
+
+    function reset() {
+      post("/api/reset", {path: document.getElementById("path").value, benchmark: document.getElementById("benchmark").checked});
+    }
+
+    function showView(view) {
+      const showModels = view === "models";
+      state.activeView = view;
+      document.getElementById("livePanel").hidden = showModels;
+      document.getElementById("modelsPanel").hidden = !showModels;
+      document.getElementById("liveToolbar").hidden = showModels;
+      document.getElementById("liveTab").setAttribute("aria-selected", String(!showModels));
+      document.getElementById("liveTab").tabIndex = showModels ? -1 : 0;
+      document.getElementById("modelsTab").setAttribute("aria-selected", String(showModels));
+      document.getElementById("modelsTab").tabIndex = showModels ? 0 : -1;
+      if (showModels) loadModelSources();
+    }
+
+    function loadModelSources() {
+      if (state.modelSourcesLoaded || state.modelSourcesLoading) return;
+      state.modelSourcesLoading = true;
+      document.getElementById("modelSourceStatus").textContent = "Loading model source…";
+      Promise.all([
+        fetch("/api/model-source/standard"),
+        fetch("/api/model-source/optimized")
+      ])
+        .then(responses => {
+          const failed = responses.find(response => !response.ok);
+          if (failed) throw new Error(`Model source request failed (${failed.status})`);
+          return Promise.all(responses.map(response => response.text()));
+        })
+        .then(([standard, optimized]) => {
+          document.querySelector("#standardCode code").textContent = standard;
+          document.querySelector("#optimizedCode code").textContent = optimized;
+          state.modelSourcesLoaded = true;
+          document.getElementById("modelSourceStatus").textContent = "";
+        })
+        .catch(error => {
+          document.getElementById("modelSourceStatus").textContent = error.message;
+        })
+        .finally(() => {
+          state.modelSourcesLoading = false;
+        });
+    }
+
+    function updateModelDisplay() {
+      const showEquations = document.getElementById("equationView").checked;
+      document.getElementById("standardCode").hidden = showEquations;
+      document.getElementById("optimizedCode").hidden = showEquations;
+      document.getElementById("standardExplanation").hidden = !showEquations;
+      document.getElementById("optimizedExplanation").hidden = !showEquations;
+    }
+
+    function formatRuntime(value, available) {
+      if (!available) return "Unavailable";
+      if (value === null) return "Not reported";
+      if (typeof value !== "number" || !Number.isFinite(value)) return "Unavailable";
+      return value.toFixed(4) + " ms";
+    }
+
+    document.getElementById("path").addEventListener("change", reset);
+    document.getElementById("benchmark").addEventListener("change", reset);
+    document.getElementById("viewMode").addEventListener("change", refresh);
+    document.getElementById("glitch").addEventListener("click", () => post("/api/glitch"));
+    document.getElementById("stress").addEventListener("click", () => post("/api/stress"));
+    document.getElementById("liveTab").addEventListener("click", () => showView("live"));
+    document.getElementById("modelsTab").addEventListener("click", () => showView("models"));
+    document.getElementById("equationView").addEventListener("change", updateModelDisplay);
+    document.querySelector('[role="tablist"]').addEventListener("keydown", event => {
+      if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+      event.preventDefault();
+      const tabs = [document.getElementById("liveTab"), document.getElementById("modelsTab")];
+      const next = event.key === "Home" ? 0
+        : event.key === "End" ? tabs.length - 1
+        : (tabs.indexOf(document.activeElement) + (event.key === "ArrowRight" ? 1 : -1) + tabs.length) % tabs.length;
+      tabs[next].focus();
+      tabs[next].click();
+    });
+
+    function setupCanvas(canvas) {
+      const rect = canvas.getBoundingClientRect();
+      const dpr = window.devicePixelRatio || 1;
+      canvas.width = Math.max(1, Math.floor(rect.width * dpr));
+      canvas.height = Math.max(1, Math.floor(rect.height * dpr));
+      const ctx = canvas.getContext("2d");
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      return {ctx, width: rect.width, height: rect.height, dpr};
+    }
+
+    function crispCoordinate(value, lineWidth, dpr) {
+      const offset = Math.round(lineWidth * dpr) % 2 ? 0.5 : 0;
+      return (Math.round(value * dpr) + offset) / dpr;
+    }
+
+    function tickStep(span) {
+      const rawStep = span / 5;
+      const magnitude = Math.pow(10, Math.floor(Math.log10(rawStep)));
+      const normalized = rawStep / magnitude;
+      const multiplier = normalized < 1.5 ? 1 : normalized < 3.5 ? 2 : normalized < 7.5 ? 5 : 10;
+      return multiplier * magnitude;
+    }
+
+    function plotBounds(data, mode, plotWidth, plotHeight) {
+      const recentTruth = data.truth.slice(-75);
+      const series = mode === "full"
+        ? [data.truth, data.measurement, data.standard, data.optimized]
+        : [mode === "recent" ? recentTruth : data.truth];
+      const points = series.flat();
+      const xs = points.map(point => point[0]);
+      const ys = points.map(point => point[1]);
+      let xMin = Math.min(...xs), xMax = Math.max(...xs);
+      let yMin = Math.min(...ys), yMax = Math.max(...ys);
+      const margin = Math.max(0.35, Math.max(xMax - xMin, yMax - yMin) * 0.10);
+      xMin -= margin; xMax += margin;
+      yMin -= margin; yMax += margin;
+      const minSpan = 3.5;
+      if (xMax - xMin < minSpan) {
+        const center = (xMin + xMax) / 2;
+        xMin = center - minSpan / 2; xMax = center + minSpan / 2;
+      }
+      if (yMax - yMin < minSpan) {
+        const center = (yMin + yMax) / 2;
+        yMin = center - minSpan / 2; yMax = center + minSpan / 2;
+      }
+      const aspect = plotWidth / plotHeight;
+      const heightRange = Math.max(yMax - yMin, (xMax - xMin) / aspect);
+      const centerX = (xMin + xMax) / 2;
+      const centerY = (yMin + yMax) / 2;
+      const widthRange = heightRange * aspect;
+      return {
+        xMin: centerX - widthRange / 2,
+        xMax: centerX + widthRange / 2,
+        yMin: centerY - heightRange / 2,
+        yMax: centerY + heightRange / 2
+      };
+    }
+
+    function plot(canvasId, estimateKey, estimateColor, bounds, mode) {
+      if (!state.latest) return {outside: false};
+      const canvas = document.getElementById(canvasId);
+      const {ctx, width, height, dpr} = setupCanvas(canvas);
+      ctx.clearRect(0, 0, width, height);
+      ctx.fillStyle = "#ffffff";
+      ctx.fillRect(0, 0, width, height);
+      const pad = {left: 54, right: 18, top: 22, bottom: 44};
+      const plotWidth = width - pad.left - pad.right;
+      const plotHeight = height - pad.top - pad.bottom;
+      const {xMin, xMax, yMin, yMax} = bounds;
+      const sx = x => pad.left + (x - xMin) / (xMax - xMin) * plotWidth;
+      const sy = y => pad.top + (yMax - y) / (yMax - yMin) * plotHeight;
+
+      ctx.lineWidth = 1;
+      ctx.strokeStyle = colors.grid;
+      ctx.fillStyle = colors.text;
+      ctx.font = "12px Tahoma, Arial, sans-serif";
+      const xStep = tickStep(xMax - xMin);
+      const yStep = tickStep(yMax - yMin);
+      for (let value = Math.ceil(xMin / xStep) * xStep; value <= xMax; value += xStep) {
+        const x = crispCoordinate(sx(value), 1, dpr);
+        ctx.beginPath(); ctx.moveTo(x, pad.top); ctx.lineTo(x, pad.top + plotHeight); ctx.stroke();
+        ctx.textAlign = "center"; ctx.fillText(value.toFixed(1).replace(/\.0$/, ""), x, height - 20);
+      }
+      for (let value = Math.ceil(yMin / yStep) * yStep; value <= yMax; value += yStep) {
+        const y = crispCoordinate(sy(value), 1, dpr);
+        ctx.beginPath(); ctx.moveTo(pad.left, y); ctx.lineTo(pad.left + plotWidth, y); ctx.stroke();
+        ctx.textAlign = "right"; ctx.fillText(value.toFixed(1).replace(/\.0$/, ""), pad.left - 8, y + 4);
+      }
+      ctx.strokeStyle = "#505050";
+      ctx.strokeRect(
+        crispCoordinate(pad.left, 1, dpr),
+        crispCoordinate(pad.top, 1, dpr),
+        plotWidth,
+        plotHeight
+      );
+      ctx.textAlign = "center";
+      ctx.fillText("X position (m)", pad.left + plotWidth / 2, height - 3);
+      ctx.save();
+      ctx.translate(12, pad.top + plotHeight / 2);
+      ctx.rotate(-Math.PI / 2);
+      ctx.fillText("Y position (m)", 0, 0);
+      ctx.restore();
+
+      function drawLine(key, color, widthPx) {
+        const points = mode === "recent"
+          ? state.latest[key].slice(-75)
+          : state.latest[key];
+        if (!points || points.length < 2) return;
+        ctx.beginPath();
+        points.forEach((point, index) => {
+          const x = sx(point[0]), y = sy(point[1]);
+          if (index === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+        });
+        ctx.strokeStyle = color;
+        ctx.lineWidth = widthPx;
+        ctx.lineJoin = "miter";
+        ctx.lineCap = "butt";
+        ctx.stroke();
+      }
+
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(pad.left, pad.top, plotWidth, plotHeight);
+      ctx.clip();
+      const measurements = mode === "recent"
+        ? state.latest.measurement.slice(-75)
+        : state.latest.measurement;
+      ctx.fillStyle = colors.measurement;
+      for (const point of measurements) {
+        ctx.beginPath();
+        ctx.arc(sx(point[0]), sy(point[1]), 1.7, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      drawLine("truth", colors.truth, 2);
+      drawLine(estimateKey, estimateColor, 2.5);
+      ctx.restore();
+
+      const latest = state.latest[estimateKey][state.latest[estimateKey].length - 1];
+      const estimateX = sx(latest[0]), estimateY = sy(latest[1]);
+      const outside = estimateX < pad.left || estimateX > pad.left + plotWidth ||
+        estimateY < pad.top || estimateY > pad.top + plotHeight;
+      if (outside) {
+        const edgeX = Math.max(pad.left + 5, Math.min(pad.left + plotWidth - 5, estimateX));
+        const edgeY = Math.max(pad.top + 5, Math.min(pad.top + plotHeight - 5, estimateY));
+        const angle = Math.atan2(estimateY - edgeY, estimateX - edgeX);
+        ctx.save();
+        ctx.translate(edgeX, edgeY);
+        ctx.rotate(angle);
+        ctx.beginPath();
+        ctx.moveTo(6, 0); ctx.lineTo(-5, -4); ctx.lineTo(-5, 4); ctx.closePath();
+        ctx.fillStyle = estimateColor;
+        ctx.fill();
+        ctx.restore();
+      }
+
+      const legendY = pad.top + 10;
+      ctx.font = "12px Tahoma, Arial, sans-serif";
+      ctx.textAlign = "left";
+      ctx.fillStyle = colors.truth; ctx.fillRect(pad.left + 8, legendY - 7, 14, 2);
+      ctx.fillStyle = colors.text; ctx.fillText("Truth", pad.left + 26, legendY);
+      ctx.fillStyle = colors.measurement; ctx.fillRect(pad.left + 65, legendY - 7, 14, 2);
+      ctx.fillStyle = colors.text; ctx.fillText("Sensor", pad.left + 83, legendY);
+      ctx.fillStyle = estimateColor; ctx.fillRect(pad.left + 128, legendY - 7, 14, 2);
+      ctx.fillStyle = colors.text; ctx.fillText("Estimate", pad.left + 146, legendY);
+      return {outside, point: latest};
+    }
+
+    function positionErrors(estimates, truth) {
+      const count = Math.min(estimates.length, truth.length);
+      return Array.from({length: count}, (_, index) =>
+        Math.hypot(
+          estimates[index][0] - truth[index][0],
+          estimates[index][1] - truth[index][1]
+        )
+      );
+    }
+
+    function historyRmse(estimates, truth) {
+      const count = Math.min(estimates.length, truth.length);
+      if (count === 0) return 0;
+      let sum = 0;
+      for (let index = 0; index < count; index++) {
+        const dx = estimates[index][0] - truth[index][0];
+        const dy = estimates[index][1] - truth[index][1];
+        sum += dx * dx + dy * dy;
+      }
+      return Math.sqrt(sum / count);
+    }
+
+    function stepJitter(estimates, truth) {
+      const count = Math.min(estimates.length, truth.length);
+      if (count < 2) return 0;
+      let sum = 0;
+      for (let index = 1; index < count; index++) {
+        const dx = (estimates[index][0] - estimates[index - 1][0])
+          - (truth[index][0] - truth[index - 1][0]);
+        const dy = (estimates[index][1] - estimates[index - 1][1])
+          - (truth[index][1] - truth[index - 1][1]);
+        sum += Math.hypot(dx, dy);
+      }
+      return sum / (count - 1);
+    }
+
+    function relativeDifference(reference, comparison) {
+      if (Math.abs(reference - comparison) < 1e-9) return "unchanged";
+      if (reference <= 1e-9) return "not comparable";
+      const percent = Math.abs((reference - comparison) / reference * 100);
+      const direction = comparison < reference ? "lower" : "higher";
+      return `${percent.toFixed(1)}% ${direction}`;
+    }
+
+    function drawErrorProfile(data) {
+      const standard = positionErrors(data.standard, data.truth);
+      const optimized = positionErrors(data.optimized, data.truth);
+      const count = Math.min(standard.length, optimized.length);
+      const canvas = document.getElementById("errorCanvas");
+      const {ctx, width, height, dpr} = setupCanvas(canvas);
+      ctx.clearRect(0, 0, width, height);
+      ctx.fillStyle = "#ffffff";
+      ctx.fillRect(0, 0, width, height);
+
+      const pad = {left: 54, right: 18, top: 24, bottom: 42};
+      const plotWidth = width - pad.left - pad.right;
+      const plotHeight = height - pad.top - pad.bottom;
+      const xMax = Math.max(0.04, (count - 1) * 0.04);
+      const maxError = Math.max(0.1, ...standard, ...optimized);
+      const yStep = tickStep(maxError * 1.1);
+      const yMax = Math.ceil(maxError * 1.12 / yStep) * yStep;
+      const sx = time => pad.left + time / xMax * plotWidth;
+      const sy = error => pad.top + (yMax - error) / yMax * plotHeight;
+
+      ctx.font = "12px Tahoma, Arial, sans-serif";
+      ctx.lineWidth = 1;
+      ctx.strokeStyle = colors.grid;
+      ctx.fillStyle = colors.text;
+      const xStep = tickStep(xMax);
+      for (let value = 0; value <= xMax + 1e-9; value += xStep) {
+        const x = crispCoordinate(sx(value), 1, dpr);
+        ctx.beginPath();
+        ctx.moveTo(x, pad.top);
+        ctx.lineTo(x, pad.top + plotHeight);
+        ctx.stroke();
+        ctx.textAlign = "center";
+        ctx.fillText(value.toFixed(1), x, height - 19);
+      }
+      for (let value = 0; value <= yMax + 1e-9; value += yStep) {
+        const y = crispCoordinate(sy(value), 1, dpr);
+        ctx.beginPath();
+        ctx.moveTo(pad.left, y);
+        ctx.lineTo(pad.left + plotWidth, y);
+        ctx.stroke();
+        ctx.textAlign = "right";
+        ctx.fillText(value.toFixed(2).replace(/0+$/, "").replace(/\.$/, ""), pad.left - 8, y + 4);
+      }
+
+      function drawLine(values, color, lineWidth) {
+        if (values.length < 2) return;
+        ctx.beginPath();
+        values.forEach((value, index) => {
+          const x = sx(index * 0.04);
+          const y = sy(value);
+          if (index === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+        });
+        ctx.strokeStyle = color;
+        ctx.lineWidth = lineWidth;
+        ctx.lineJoin = "miter";
+        ctx.lineCap = "butt";
+        ctx.stroke();
+      }
+
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(pad.left, pad.top, plotWidth, plotHeight);
+      ctx.clip();
+      drawLine(standard, colors.standard, 2);
+      drawLine(optimized, colors.optimized, 2.8);
+      ctx.restore();
+
+      ctx.textAlign = "center";
+      ctx.fillText("Time in displayed history (s)", pad.left + plotWidth / 2, height - 2);
+      ctx.save();
+      ctx.translate(12, pad.top + plotHeight / 2);
+      ctx.rotate(-Math.PI / 2);
+      ctx.fillText("Position error (m)", 0, 0);
+      ctx.restore();
+      ctx.textAlign = "left";
+      ctx.fillStyle = colors.standard;
+      ctx.fillRect(pad.left + 8, 8, 14, 2);
+      ctx.fillStyle = colors.text;
+      ctx.fillText("Standard", pad.left + 28, 12);
+      ctx.fillStyle = colors.optimized;
+      ctx.fillRect(pad.left + 96, 8, 14, 2.8);
+      ctx.fillStyle = colors.text;
+      ctx.fillText("Optimized", pad.left + 116, 12);
+
+      const standardRmse = historyRmse(data.standard, data.truth);
+      const optimizedRmse = historyRmse(data.optimized, data.truth);
+      const standardJitter = stepJitter(data.standard, data.truth);
+      const optimizedJitter = stepJitter(data.optimized, data.truth);
+      let optimizedWins = 0;
+      for (let index = 0; index < count; index++) {
+        if (optimized[index] < standard[index]) optimizedWins++;
+      }
+      document.getElementById("standardJitter").textContent =
+        standardJitter.toFixed(4) + " m/update";
+      document.getElementById("optimizedJitter").textContent =
+        optimizedJitter.toFixed(4) + " m/update";
+      document.getElementById("rmseGain").textContent =
+        standardRmse > 1e-9
+          ? Math.abs((standardRmse - optimizedRmse) / standardRmse * 100).toFixed(0) + "%"
+          : "—";
+      document.getElementById("rmseDirection").textContent =
+        optimizedRmse <= standardRmse ? "lower RMSE" : "higher RMSE";
+      document.getElementById("comparisonSummary").textContent =
+        `Optimized is closer to reference in ${(optimizedWins / count * 100).toFixed(0)}% of ${count} samples. Step jitter is ${relativeDifference(standardJitter, optimizedJitter)} relative to standard.`;
+    }
+
+    function refresh() {
+      fetch("/api/state")
+        .then(response => {
+          if (!response.ok) throw new Error(`State request failed (${response.status})`);
+          return response.json();
+        })
+        .then(data => {
+          state.latest = data;
+          const hasRuntimeMetrics = Object.prototype.hasOwnProperty.call(data, "standard_runtime_ms") &&
+            Object.prototype.hasOwnProperty.call(data, "optimized_runtime_ms");
+          document.getElementById("frame").textContent = data.step;
+          document.getElementById("source").textContent = data.source;
+          document.getElementById("pathName").textContent = data.path;
+          document.getElementById("residual").textContent = data.residual.toFixed(3) + " m";
+          document.getElementById("accepted").textContent = data.accepted;
+          document.getElementById("rejected").textContent = data.rejected;
+          document.getElementById("standardMs").textContent = data.standard_ms.toFixed(4) + " ms";
+          document.getElementById("optimizedMs").textContent = data.optimized_ms.toFixed(4) + " ms";
+          document.getElementById("standardRuntime").textContent =
+            formatRuntime(data.standard_runtime_ms, hasRuntimeMetrics);
+          document.getElementById("optimizedRuntime").textContent =
+            formatRuntime(data.optimized_runtime_ms, hasRuntimeMetrics);
+          document.getElementById("standardRmse").textContent = data.standard_rmse.toFixed(4) + " m";
+          document.getElementById("optimizedRmse").textContent = data.optimized_rmse.toFixed(4) + " m";
+          document.getElementById("standardError").textContent = data.standard_error.toFixed(3) + " m";
+          document.getElementById("optimizedError").textContent = data.optimized_error.toFixed(3) + " m";
+          document.getElementById("benchmarkNote").textContent = data.benchmark
+            ? "Reported average latency and RMSE are shown in the table. Total runtime is not reported; current error, step jitter, and plots remain live synthetic results."
+            : `Mean step latency averages the last 80 model calls. ${hasRuntimeMetrics ? "Total runtime sums model calls since reset; simulation and rendering time are excluded." : "Total runtime is unavailable until the dashboard server is restarted."} RMSE and step jitter use the displayed history.`;
+          document.getElementById("requestStatus").textContent = hasRuntimeMetrics
+            ? ""
+            : "Runtime metrics unavailable. Restart the dashboard server to load the updated backend.";
+          const gate = document.getElementById("gateStatus");
+          gate.textContent = data.reacquired
+            ? "Track reacquired from consistent measurements"
+            : data.gated ? "Measurement rejected by innovation gate" : "Measurement accepted";
+          gate.className = data.reacquired
+            ? "mt-2 text-sm font-semibold text-sky-800"
+            : data.gated
+            ? "mt-2 text-sm font-semibold text-amber-800"
+            : "mt-2 text-sm font-semibold text-optimized";
+          if (state.activeView === "models") return;
+          const viewMode = document.getElementById("viewMode").value;
+          const standardCanvas = document.getElementById("standardCanvas");
+          const plotWidth = standardCanvas.getBoundingClientRect().width - 72;
+          const plotHeight = standardCanvas.getBoundingClientRect().height - 66;
+          const bounds = plotBounds(data, viewMode, plotWidth, plotHeight);
+          const standardView = plot("standardCanvas", "standard", colors.standard, bounds, viewMode);
+          const optimizedView = plot("optimizedCanvas", "optimized", colors.optimized, bounds, viewMode);
+          drawErrorProfile(data);
+          document.getElementById("standardViewStatus").textContent = standardView.outside
+            ? `Latest estimate is beyond this view: (${standardView.point[0].toFixed(2)}, ${standardView.point[1].toFixed(2)}) m.`
+            : "Latest estimate is within the displayed range.";
+          document.getElementById("optimizedViewStatus").textContent = optimizedView.outside
+            ? `Latest estimate is beyond this view: (${optimizedView.point[0].toFixed(2)}, ${optimizedView.point[1].toFixed(2)}) m.`
+            : "Latest estimate is within the displayed range.";
+          document.getElementById("viewDescription").textContent = viewMode === "recent"
+            ? "Last 3 seconds, framed by the reference; both panels share the same scale."
+            : viewMode === "track"
+            ? "Full trajectory, framed by the reference; off-scale estimates are marked."
+            : "Full extent of the reference, measurements, and both estimates on a shared scale.";
+        })
+        .catch(error => {
+          document.getElementById("requestStatus").textContent = error.message;
+        });
+    }
+
+    setInterval(refresh, 100);
+    window.addEventListener("resize", refresh);
+    refresh();
+  </script>
+</body>
+</html>

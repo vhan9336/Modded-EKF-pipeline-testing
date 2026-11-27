@@ -214,6 +214,7 @@ class EKFVisualizer:
         self.standard_filter = StandardEKF(dt=self.DT)
         self.optimized_filter = OptimizedLightweightFilter(dt=self.DT)
         first = self._truth(0.0)
+        self.optimized_filter.x[:2] = first
         self.truth_history: deque[np.ndarray] = deque([first], maxlen=self.HISTORY)
         self.measurement_history: deque[np.ndarray] = deque([first], maxlen=self.HISTORY)
         self.standard_history: deque[np.ndarray] = deque([first], maxlen=self.HISTORY)
