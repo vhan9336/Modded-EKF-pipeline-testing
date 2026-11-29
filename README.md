@@ -81,7 +81,7 @@ The following accuracy and jitter values are from a seeded 1,000-step live run p
 
 ### Position RMSE
 
-| Trajectory | Standard EKF | OPTEKF | UKF | Residual smoother |
+| Trajectory | Standard EKF | OPTEKF | UKF | OPTEKF(Residual smoother innovation) |
 |---|---:|---:|---:|---:|
 | Figure Eight | 0.4589 | 0.2623 | 0.2216 | 0.2039 |
 | Circle | 0.2723 | 0.1706 | 0.1963 | 0.1604 |
