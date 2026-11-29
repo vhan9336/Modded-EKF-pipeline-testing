@@ -8,11 +8,17 @@ public final class EKFRegressionTests {
     public static void main(String[] args) {
         testStandardFilterProducesFiniteEstimate();
         testOptimizedFilterInitializesFromMeasurement();
+        testOptimizedPredictionMatchesStepDynamics();
         testSingleOutlierIsRejected();
         testConsistentMeasurementsReacquireTrack();
         testHighNoiseIsSmoothed();
         testRepeatedTurnsRemainTrackable();
         testRoundedSquareTurnsImprovePositionError();
+        testOptimizedAccuracyAndJitterBeatStandardAcrossPaths();
+        testTurnAwareFilterOutperformsUkfOnGentleCurves();
+        testCoordinatedTurnUkfTracksCurvesAndRejectsOutliers();
+        testLearnedSmootherReducesTrajectoryJitter();
+        testModelsRemainStableDuringRepeatedStressTurns();
         testSnapshotIncludesRuntimeFields();
         System.out.println("Java EKF regression tests passed.");
     }
@@ -32,22 +38,29 @@ public final class EKFRegressionTests {
             "The first measurement must initialize the optimized filter.");
     }
 
+    private static void testOptimizedPredictionMatchesStepDynamics() {
+        OptimizedLightweightFilter filter = new OptimizedLightweightFilter(0.04);
+        filter.step(new double[] {0.0, 0.0}, 0.0);
+        double[] expected = filter.predictPosition();
+        filter.step(expected, 0.04);
+        require(close(filter.state()[0], expected[0], 1e-12)
+                && close(filter.state()[1], expected[1], 1e-12),
+            "The public prediction must match the optimized filter's turn model.");
+    }
+
     private static void testSingleOutlierIsRejected() {
         OptimizedLightweightFilter filter = new OptimizedLightweightFilter(0.04);
         filter.step(new double[] {0.0, 0.0}, 0.0);
         filter.step(new double[] {0.08, 0.0}, 0.04);
-        double[] state = filter.state();
-        double[] prediction = {
-            state[0] + state[2] * Math.cos(state[3]) * 0.04,
-            state[1] + state[2] * Math.sin(state[3]) * 0.04
-        };
+        double[] prediction = filter.predictPosition();
 
-        double[] estimate = filter.step(
+        filter.step(
             new double[] {prediction[0] + 8.0, prediction[1] - 5.0},
             0.08
         );
-        require(close(estimate[0], prediction[0], 1e-10)
-                && close(estimate[1], prediction[1], 1e-10),
+        double[] stateAfterOutlier = filter.state();
+        require(close(stateAfterOutlier[0], prediction[0], 1e-10)
+                && close(stateAfterOutlier[1], prediction[1], 1e-10),
             "A single large outlier must be rejected.");
     }
 
@@ -144,11 +157,7 @@ public final class EKFRegressionTests {
             truthState[2] = speed;
             double[] truth = {truthState[0], truthState[1]};
 
-            double[] state = filter.state();
-            double[] prediction = {
-                state[0] + state[2] * Math.cos(state[3]) * 0.04,
-                state[1] + state[2] * Math.sin(state[3]) * 0.04
-            };
+            double[] prediction = filter.predictPosition();
             double[] measurement;
             if (dropoutFrames > 0) {
                 measurement = prediction;
@@ -189,19 +198,194 @@ public final class EKFRegressionTests {
                 + optimizedRmse + " vs. " + standardRmse + ".");
     }
 
+    private static void testOptimizedAccuracyAndJitterBeatStandardAcrossPaths() {
+        for (String path : new String[] {
+            "Figure Eight", "Circle", "Wide S-Curve", "Rounded Square"
+        }) {
+            EKFComparison comparison = new EKFComparison();
+            comparison.reset(path, false);
+            for (int index = 0; index < 1000; index++) {
+                comparison.step();
+            }
+
+            String snapshot = comparison.snapshotJson();
+            double standardRmse = jsonNumber(snapshot, "standard_rmse");
+            double optimizedRmse = jsonNumber(snapshot, "optimized_rmse");
+            double standardJitter = jsonNumber(snapshot, "standard_jitter");
+            double optimizedJitter = jsonNumber(snapshot, "optimized_jitter");
+            require(optimizedRmse < standardRmse,
+                "Optimized EKF must improve RMSE over standard EKF on " + path + ".");
+            require(optimizedJitter < standardJitter,
+                "Optimized EKF must reduce jitter versus standard EKF on " + path + ".");
+        }
+    }
+
+    private static void testTurnAwareFilterOutperformsUkfOnGentleCurves() {
+        for (String path : new String[] {"Circle", "Wide S-Curve"}) {
+            EKFComparison comparison = new EKFComparison();
+            comparison.reset(path, false);
+            for (int index = 0; index < 1000; index++) {
+                comparison.step();
+            }
+
+            String snapshot = comparison.snapshotJson();
+            require(jsonNumber(snapshot, "optimized_rmse")
+                    < jsonNumber(snapshot, "ukf_rmse"),
+                "The optimized filter must improve UKF RMSE on " + path + ".");
+            require(jsonNumber(snapshot, "optimized_jitter")
+                    < jsonNumber(snapshot, "ukf_jitter"),
+                "The optimized filter must reduce UKF jitter on " + path + ".");
+        }
+    }
+
+    private static void testCoordinatedTurnUkfTracksCurvesAndRejectsOutliers() {
+        CoordinatedTurnUKF filter = new CoordinatedTurnUKF(0.04);
+        Random random = new Random(42);
+        double squaredError = 0.0;
+        int samples = 1000;
+
+        for (int index = 0; index < samples; index++) {
+                double time = index * 0.04;
+                double[] truth = {
+                    4.0 * Math.cos(0.52 * time),
+                    4.0 * Math.sin(0.52 * time)
+                };
+                double[] measurement = {
+                    truth[0] + random.nextGaussian() * 0.30,
+                    truth[1] + random.nextGaussian() * 0.30
+                };
+                double[] estimate = filter.step(measurement, time);
+                require(Double.isFinite(estimate[0]) && Double.isFinite(estimate[1]),
+                    "The UKF must keep curved-path estimates finite.");
+                for (double value : filter.state()) {
+                    require(Double.isFinite(value), "The UKF state must remain finite.");
+                }
+                double errorX = estimate[0] - truth[0];
+                double errorY = estimate[1] - truth[1];
+                squaredError += errorX * errorX + errorY * errorY;
+        }
+        require(Math.sqrt(squaredError / (samples * 2.0)) < 0.55,
+                "The coordinated-turn UKF must track a noisy curved path.");
+
+        CoordinatedTurnUKF gatedFilter = new CoordinatedTurnUKF(0.04);
+        gatedFilter.step(new double[] {0.0, 0.0}, 0.0);
+        gatedFilter.step(new double[] {0.08, 0.0}, 0.04);
+        double[] prediction = gatedFilter.predictPosition();
+        double[] estimate = gatedFilter.step(new double[] {8.0, -5.0}, 0.08);
+        require(gatedFilter.lastGated()
+                    && close(estimate[0], prediction[0], 0.05)
+                    && close(estimate[1], prediction[1], 0.05),
+                "The UKF must reject a single implausible position measurement.");
+    }
+
+    private static void testLearnedSmootherReducesTrajectoryJitter() {
+        OptimizedLightweightFilter filter = new OptimizedLightweightFilter(0.04);
+        LearnedResidualSmoother smoother = new LearnedResidualSmoother();
+        Random random = new Random(73);
+        double[] previousTruth = null;
+        double[] previousRaw = null;
+        double[] previousSmoothed = null;
+        double rawJitter = 0.0;
+        double smoothedJitter = 0.0;
+        double rawSquaredError = 0.0;
+        double smoothedSquaredError = 0.0;
+        int samples = 0;
+
+        for (int index = 0; index < 1000; index++) {
+                double time = index * 0.04;
+                double[] truth = {
+                    4.0 * Math.cos(0.52 * time),
+                    4.0 * Math.sin(0.52 * time)
+                };
+                double[] measurement = {
+                    truth[0] + random.nextGaussian() * 0.60,
+                    truth[1] + random.nextGaussian() * 0.60
+                };
+                double[] prediction = filter.predictPosition();
+                double[] estimate = filter.step(measurement, time);
+                double[] innovation = {
+                    measurement[0] - prediction[0],
+                    measurement[1] - prediction[1]
+                };
+                double[] smoothed = smoother.step(
+                    estimate,
+                    innovation,
+                    truth,
+                    filter.turnRate(),
+                    true
+                );
+
+                double rawErrorX = estimate[0] - truth[0];
+                double rawErrorY = estimate[1] - truth[1];
+                double smoothErrorX = smoothed[0] - truth[0];
+                double smoothErrorY = smoothed[1] - truth[1];
+                rawSquaredError += rawErrorX * rawErrorX + rawErrorY * rawErrorY;
+                smoothedSquaredError += smoothErrorX * smoothErrorX + smoothErrorY * smoothErrorY;
+
+                if (previousTruth != null) {
+                    rawJitter += errorChange(estimate, previousRaw, truth, previousTruth);
+                    smoothedJitter += errorChange(
+                        smoothed, previousSmoothed, truth, previousTruth
+                    );
+                    samples++;
+                }
+                previousTruth = truth;
+                previousRaw = estimate;
+                previousSmoothed = smoothed;
+        }
+
+        double rawRmse = Math.sqrt(rawSquaredError / 2000.0);
+        double smoothedRmse = Math.sqrt(smoothedSquaredError / 2000.0);
+        require(smoothedJitter < rawJitter,
+                "The learned smoother must reduce trajectory jitter.");
+        require(smoothedRmse <= rawRmse * 1.15,
+                "The learned smoother must preserve tracking accuracy.");
+        require(samples == 999 && smoother.sampleCount() == 1000,
+                "The smoother must advance once per input sample.");
+    }
+
+    private static void testModelsRemainStableDuringRepeatedStressTurns() {
+        EKFComparison comparison = new EKFComparison();
+        comparison.reset("Rounded Square", false);
+        for (int index = 0; index < 6000; index++) {
+                if (index % 75 == 0) {
+                    comparison.stress();
+                }
+                comparison.step();
+        }
+
+        String snapshot = comparison.snapshotJson();
+        double optimizedRmse = jsonNumber(snapshot, "optimized_rmse");
+        double ukfRmse = jsonNumber(snapshot, "ukf_rmse");
+        double smoothedRmse = jsonNumber(snapshot, "smoothed_rmse");
+        require(ukfRmse < 0.8,
+                "The UKF must remain stable through repeated rounded-square stress turns.");
+        require(smoothedRmse <= optimizedRmse,
+                "The learned smoother must preserve or improve accuracy through stress turns.");
+    }
+
     private static void testSnapshotIncludesRuntimeFields() {
         EKFComparison comparison = new EKFComparison();
         comparison.step();
         String liveSnapshot = comparison.snapshotJson();
         require(liveSnapshot.contains("\"standard_runtime_ms\":")
-                && liveSnapshot.contains("\"optimized_runtime_ms\":"),
-            "Live snapshots must expose both model runtime totals.");
+                    && liveSnapshot.contains("\"optimized_runtime_ms\":")
+                    && liveSnapshot.contains("\"ukf_runtime_ms\":")
+                    && liveSnapshot.contains("\"standard_jitter\":")
+                    && liveSnapshot.contains("\"optimized_jitter\":")
+                    && liveSnapshot.contains("\"smoother_inference_ms\":")
+                    && liveSnapshot.contains("\"ukf\":[")
+                    && liveSnapshot.contains("\"smoothed\":["),
+                "Live snapshots must expose all model histories and separate timing totals.");
 
         comparison.reset("Figure Eight", true);
         String benchmarkSnapshot = comparison.snapshotJson();
         require(benchmarkSnapshot.contains("\"standard_runtime_ms\":null")
                 && benchmarkSnapshot.contains("\"optimized_runtime_ms\":null"),
             "Paper metrics must not invent cumulative runtime.");
+        require(benchmarkSnapshot.contains("\"ukf_ms\":")
+                && benchmarkSnapshot.contains("\"smoother_ms\":"),
+            "The rolling leaderboard must retain live UKF and smoother measurements.");
     }
 
     private static double errorChange(

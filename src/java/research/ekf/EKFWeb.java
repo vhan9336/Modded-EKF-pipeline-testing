@@ -108,8 +108,14 @@ public final class EKFWeb {
 
     private static Path modelSourcePath(String route) {
         return switch (route) {
-            case "/api/model-source/standard" -> Path.of("src", "models", "EKF.py");
-            case "/api/model-source/optimized" -> Path.of("src", "models", "OptEKF.py");
+            case "/api/model-source/standard" ->
+                Path.of("src", "java", "research", "ekf", "StandardEKF.java");
+            case "/api/model-source/optimized" ->
+                Path.of("src", "java", "research", "ekf", "OptimizedLightweightFilter.java");
+            case "/api/model-source/ukf" ->
+                Path.of("src", "java", "research", "ekf", "CoordinatedTurnUKF.java");
+            case "/api/model-source/smoother" ->
+                Path.of("src", "java", "research", "ekf", "LearnedResidualSmoother.java");
             default -> null;
         };
     }

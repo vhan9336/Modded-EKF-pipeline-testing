@@ -10,7 +10,7 @@
       theme: {
         extend: {
           fontFamily: { sans: ["Tahoma", "Arial", "sans-serif"], mono: ["Lucida Console", "Consolas", "monospace"] },
-          colors: { ink: "#1c2733", paper: "#f3f6f9", line: "#d9e1e8", standard: "#365b7d", optimized: "#087e7b", sensor: "#b36b15" }
+          colors: { ink: "#1c2733", paper: "#f3f6f9", line: "#d9e1e8", standard: "#365b7d", optimized: "#087e7b", ukf: "#7651a1", smoother: "#b04e79", sensor: "#b36b15" }
         }
       }
     };
@@ -30,6 +30,7 @@
       --win-standard: #0645ad;
       --win-optimized: #087e7b;
       --graph-optimized: #007a5e;
+      --win-ukf: #7651a1;
       --win-grid: #c5c5c5;
     }
 
@@ -309,6 +310,7 @@
     }
     .app-window .standard-marker { background: var(--win-standard); }
     .app-window .optimized-marker { background: var(--graph-optimized); }
+    .app-window .ukf-marker { background: var(--win-ukf); }
 
     .app-window .metrics-table { width: 100%; border-collapse: collapse; }
     .app-window .metrics-table thead { background: #f1f5f9; }
@@ -316,6 +318,9 @@
     .app-window .metrics-table td { border-bottom: 1px solid #d9e1e8; padding: 5px 6px; }
     .app-window .metrics-table tbody tr:nth-child(even) { background: #f8fafc; }
     .app-window .metrics-table tbody td:last-child { color: var(--win-optimized); }
+    .app-window .metrics-table tbody td.ukf-text { color: var(--win-ukf); }
+    .app-window .leaderboard-best { background: #e8f1f8; font-weight: 700; }
+    .app-window .ukf-text { color: var(--win-ukf); }
 
     .app-window .request-status { color: #be123c; }
     canvas { display: block; width: 100%; height: 100%; }
@@ -348,7 +353,7 @@
         <span class="titlebar-context">Live estimator comparison</span>
       </div>
       <div class="toolbar" id="liveToolbar">
-        <p class="toolbar-description">Compare position error and per-update processing time for the standard and optimized estimators.</p>
+        <p class="toolbar-description">Compare three filters and a separately timed residual smoother on shared motion and measurements.</p>
         <div class="toolbar-controls">
         <div class="control-group">
           <label class="text-xs font-medium text-slate-600" for="path">Motion profile</label>
@@ -371,6 +376,10 @@
           <input id="benchmark" type="checkbox">
           Reported average metrics
         </label>
+        <label class="toggle-control" title="The smoother runs in shadow mode; this controls its chart overlay.">
+          <input id="showSmoother" type="checkbox" aria-controls="optimizedCanvas errorCanvas smootherMetrics">
+          Show learned smoother
+        </label>
         <button id="glitch" class="classic-button classic-button-primary">Inject outlier</button>
         <button id="stress" class="classic-button">Apply maneuver stress</button>
         </div>
@@ -384,7 +393,7 @@
         aria-selected="false" aria-controls="modelsPanel" tabindex="-1">Model source</button>
     </nav>
 
-    <section id="livePanel" class="workspace-grid grid gap-5 xl:grid-cols-[minmax(0,1fr)_310px]"
+    <section id="livePanel" class="workspace-grid grid gap-5 xl:grid-cols-[minmax(0,1fr)_340px]"
       role="tabpanel" aria-labelledby="liveTab" tabindex="0">
       <div class="min-w-0">
         <section class="panel error-panel mb-4">
@@ -400,15 +409,15 @@
           </div>
           <p id="comparisonSummary" class="mt-2 text-xs font-medium text-slate-800" aria-live="polite"></p>
           <div class="plot-surface mt-2 h-[230px] sm:h-[270px]">
-            <canvas id="errorCanvas" aria-label="Standard and optimized position error over the recent history"></canvas>
+            <canvas id="errorCanvas" aria-label="Position error for the standard EKF, optimized EKF, UKF, and optional smoother"></canvas>
           </div>
-          <p class="mt-1 text-xs leading-5 text-slate-600">Both estimates use the same sample window and vertical scale. Step jitter is the average change in position error between adjacent samples.</p>
+          <p class="mt-1 text-xs leading-5 text-slate-600">All estimates use the same sample window and vertical scale. Step jitter is the average change in position error between adjacent samples.</p>
         </section>
         <div class="section-caption mb-2 flex flex-wrap items-baseline justify-between gap-2">
           <h2 class="text-base font-semibold text-slate-900">Trajectory comparison</h2>
-          <p id="viewDescription" class="text-xs text-slate-600">Both panels use the same scale, framed by the reference trajectory.</p>
+          <p id="viewDescription" class="text-xs text-slate-600">All panels use the same scale, framed by the reference trajectory.</p>
         </div>
-        <div class="grid gap-3 lg:grid-cols-2">
+        <div class="grid gap-3 lg:grid-cols-3">
           <article class="panel trajectory-panel min-w-0">
             <div class="mb-2 flex items-start justify-between gap-3">
               <div>
@@ -424,12 +433,23 @@
             <div class="mb-2 flex items-start justify-between gap-3">
               <div>
                 <h3 class="text-sm font-semibold text-slate-900">Optimized estimator</h3>
-                <p class="mt-0.5 text-xs leading-5 text-slate-600">Analytical 2 × 2 inverse and scalar update</p>
+                <p class="mt-0.5 text-xs leading-5 text-slate-600">Analytical 2 × 2 inverse; dashed purple is the smoother</p>
               </div>
               <span class="optimized-marker mt-1 h-2.5 w-2.5 shrink-0" aria-hidden="true"></span>
             </div>
             <div class="plot-surface h-[390px] sm:h-[460px]"><canvas id="optimizedCanvas" aria-label="Optimized estimator trajectory plot"></canvas></div>
             <p id="optimizedViewStatus" class="mt-1 min-h-5 text-xs text-slate-600" aria-live="polite"></p>
+          </article>
+          <article class="panel trajectory-panel min-w-0">
+            <div class="mb-2 flex items-start justify-between gap-3">
+              <div>
+                <h3 class="text-sm font-semibold text-slate-900">Coordinated-turn UKF</h3>
+                <p class="mt-0.5 text-xs leading-5 text-slate-600">Five-state nonlinear turn model</p>
+              </div>
+              <span class="ukf-marker mt-1 h-2.5 w-2.5 shrink-0" aria-hidden="true"></span>
+            </div>
+            <div class="plot-surface h-[390px] sm:h-[460px]"><canvas id="ukfCanvas" aria-label="Coordinated-turn UKF trajectory plot"></canvas></div>
+            <p id="ukfViewStatus" class="mt-1 min-h-5 text-xs text-slate-600" aria-live="polite"></p>
           </article>
         </div>
       </div>
@@ -498,48 +518,110 @@
           </dl>
         </section>
       </aside>
+      <section class="panel min-w-0 xl:col-span-2" aria-labelledby="leaderboardHeading">
+        <div class="flex flex-col gap-1 sm:flex-row sm:items-baseline sm:justify-between">
+          <h2 id="leaderboardHeading" class="text-sm font-semibold text-slate-900">Rolling leaderboard</h2>
+          <p id="leaderboardWindow" class="text-xs text-slate-600">Ranked separately by lower error, jitter, and latency.</p>
+        </div>
+        <div class="mt-2 overflow-x-auto">
+          <table class="metrics-table min-w-[560px] text-left text-xs">
+            <thead>
+              <tr class="border-b border-slate-300 text-slate-600">
+                <th scope="col" class="py-2 pr-3 font-medium">Measure</th>
+                <th scope="col" class="px-2 py-2 text-right font-medium">Standard EKF</th>
+                <th scope="col" class="px-2 py-2 text-right font-medium">Optimized EKF</th>
+                <th scope="col" class="py-2 pl-2 text-right font-medium">Coordinated-turn UKF</th>
+              </tr>
+            </thead>
+            <tbody class="font-mono text-slate-800">
+              <tr class="border-b border-slate-200">
+                <th scope="row" class="py-2 pr-3 font-sans font-medium text-slate-600">Position RMSE</th>
+                <td id="leaderStandardRmse" class="px-2 py-2 text-right whitespace-nowrap">—</td>
+                <td id="leaderOptimizedRmse" class="px-2 py-2 text-right whitespace-nowrap">—</td>
+                <td id="leaderUkfRmse" class="py-2 pl-2 text-right whitespace-nowrap ukf-text">—</td>
+              </tr>
+              <tr class="border-b border-slate-200">
+                <th scope="row" class="py-2 pr-3 font-sans font-medium text-slate-600">Step jitter</th>
+                <td id="leaderStandardJitter" class="px-2 py-2 text-right whitespace-nowrap">—</td>
+                <td id="leaderOptimizedJitter" class="px-2 py-2 text-right whitespace-nowrap">—</td>
+                <td id="leaderUkfJitter" class="py-2 pl-2 text-right whitespace-nowrap ukf-text">—</td>
+              </tr>
+              <tr>
+                <th scope="row" class="py-2 pr-3 font-sans font-medium text-slate-600">Mean step latency</th>
+                <td id="leaderStandardLatency" class="px-2 py-2 text-right whitespace-nowrap">—</td>
+                <td id="leaderOptimizedLatency" class="px-2 py-2 text-right whitespace-nowrap">—</td>
+                <td id="leaderUkfLatency" class="py-2 pl-2 text-right whitespace-nowrap ukf-text">—</td>
+              </tr>
+              <tr class="border-t border-slate-200">
+                <th scope="row" class="py-2 pr-3 font-sans font-medium text-slate-600">Total runtime since reset</th>
+                <td id="leaderStandardRuntime" class="px-2 py-2 text-right whitespace-nowrap">—</td>
+                <td id="leaderOptimizedRuntime" class="px-2 py-2 text-right whitespace-nowrap">—</td>
+                <td id="leaderUkfRuntime" class="py-2 pl-2 text-right whitespace-nowrap ukf-text">—</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <section id="smootherMetrics" class="mt-4 border-t border-slate-300 pt-3" aria-labelledby="smootherHeading">
+          <div class="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
+            <div>
+              <h3 id="smootherHeading" class="text-sm font-semibold text-slate-900">Learned residual smoother</h3>
+              <p class="mt-1 max-w-3xl text-xs leading-5 text-slate-600">Runs beside the optimized EKF for evaluation. The checkbox controls its plotted output; filter timings exclude smoother work. Online updates use simulator ground truth and are not a deployment-trained model.</p>
+            </div>
+            <span class="shrink-0 text-xs text-slate-600">Optimized EKF + smoother</span>
+          </div>
+          <dl class="mt-3 grid grid-cols-2 gap-x-4 gap-y-3 text-xs sm:grid-cols-3 lg:grid-cols-6">
+            <div><dt class="text-slate-600">Smoothed RMSE</dt><dd id="smootherRmse" class="mt-1 font-mono font-medium text-slate-900">—</dd></div>
+            <div><dt class="text-slate-600">Smoothed jitter</dt><dd id="smootherJitter" class="mt-1 font-mono font-medium text-slate-900">—</dd></div>
+            <div><dt class="text-slate-600">Total added / update</dt><dd id="smootherLatency" class="mt-1 font-mono font-medium text-slate-900">—</dd></div>
+            <div><dt class="text-slate-600">Inference</dt><dd id="smootherInference" class="mt-1 font-mono font-medium text-slate-900">—</dd></div>
+            <div><dt class="text-slate-600">Online update</dt><dd id="smootherTraining" class="mt-1 font-mono font-medium text-slate-900">—</dd></div>
+            <div><dt class="text-slate-600">RMSE vs optimized</dt><dd id="smootherAccuracy" class="mt-1 font-mono font-medium text-slate-900">—</dd></div>
+          </dl>
+        </section>
+      </section>
     </section>
     <section id="modelsPanel" class="model-workspace" role="tabpanel"
       aria-labelledby="modelsTab" tabindex="0" hidden>
       <div class="model-toolbar">
         <div>
-          <h2 class="text-sm font-semibold text-slate-900">Python model source</h2>
-          <p class="mt-1 text-xs leading-5 text-slate-600">Source is read from this workspace; the live comparison runs the Java backend.</p>
+          <h2 class="text-sm font-semibold text-slate-900">Model implementations</h2>
+          <p class="mt-1 text-xs leading-5 text-slate-600">Java implementations used by the live comparison, read from this workspace.</p>
         </div>
         <label class="toggle-control">
           <input id="equationView" type="checkbox"
-            aria-controls="standardCode optimizedCode standardExplanation optimizedExplanation">
+            aria-controls="standardCode optimizedCode ukfCode smootherCode standardExplanation optimizedExplanation ukfExplanation smootherExplanation">
           Equations and plain-language view
         </label>
       </div>
       <section class="panel mb-2" aria-labelledby="highlightHeading">
-        <h3 id="highlightHeading" class="text-sm font-semibold text-slate-900">Reported results and key advances</h3>
+        <h3 id="highlightHeading" class="text-sm font-semibold text-slate-900">Live results and model advances</h3>
         <div class="key-highlights mt-2">
           <div class="highlight-item">
-            <span class="highlight-value">90% lower</span>
-            <p class="highlight-copy">step latency: 0.200 ms vs 0.020 ms</p>
+            <span id="sourceLatencyValue" class="highlight-value">—</span>
+            <p id="sourceLatencyCopy" class="highlight-copy">Optimized EKF mean step latency</p>
           </div>
           <div class="highlight-item">
-            <span class="highlight-value">67% lower</span>
-            <p class="highlight-copy">position RMSE: 0.30 m vs 0.10 m</p>
+            <span id="sourceRmseValue" class="highlight-value">—</span>
+            <p id="sourceRmseCopy" class="highlight-copy">Position RMSE over the displayed window</p>
           </div>
           <div class="highlight-item">
-            <span class="highlight-value">Innovation gate</span>
-            <p class="highlight-copy">Rejects outliers beyond 2.5 m and reacquires after consistent nearby readings.</p>
+            <span id="sourceJitterValue" class="highlight-value">—</span>
+            <p id="sourceJitterCopy" class="highlight-copy">Step jitter over the displayed window</p>
           </div>
           <div class="highlight-item">
-            <span class="highlight-value">Closed-form gain</span>
-            <p class="highlight-copy">Uses S = H P⁻ Hᵀ + R and K = P⁻ Hᵀ S⁻¹; the 2 × 2 inverse avoids a general O(n³) inversion.</p>
+            <span id="sourceRuntimeValue" class="highlight-value">—</span>
+            <p id="sourceRuntimeCopy" class="highlight-copy">Cumulative model runtime since reset</p>
           </div>
         </div>
-        <p class="mt-2 text-xs leading-5 text-slate-600">The reductions are calculated from the reported averages above; live synthetic results vary by motion profile.</p>
+        <p class="mt-2 text-xs leading-5 text-slate-600">It tracks turn-rate uncertainty and position cross-covariance, so each measurement can correct future curvature. A coordinated-turn Jacobian and closed-form 2 × 2 gain retain the UKF's explicit turn-state benefit without its 11 sigma-point evaluations.</p>
+        <p id="sourceRankSummary" class="mt-2 text-xs leading-5 text-slate-600" aria-live="polite">Live ranks compare all three filters on the same path and sample window.</p>
       </section>
       <p id="modelSourceStatus" class="request-status min-h-5 text-xs" role="status" aria-live="polite"></p>
       <div id="modelGrid" class="model-grid">
         <article class="panel model-panel">
           <h3 class="text-sm font-semibold text-slate-900">Standard EKF</h3>
           <p class="mt-1 text-xs leading-5 text-slate-600">Constant-velocity reference with conventional full-matrix Kalman updates.</p>
-          <p class="mt-1 font-mono text-[11px] text-slate-500">src/models/EKF.py</p>
+          <p class="mt-1 font-mono text-[11px] text-slate-500">src/java/research/ekf/StandardEKF.java</p>
           <section class="mt-3 border-t border-slate-200 pt-2">
             <h4 class="text-xs font-semibold text-slate-800">Method</h4>
             <ul class="innovation-list text-xs">
@@ -547,7 +629,7 @@
               <li>Uses matrix multiplication and a general matrix inverse for each update.</li>
             </ul>
           </section>
-          <pre id="standardCode" class="model-code" tabindex="0"><code>Loading Python source…</code></pre>
+          <pre id="standardCode" class="model-code" tabindex="0"><code>Loading Java source…</code></pre>
           <div id="standardExplanation" class="model-explanation" hidden>
             <h4 class="text-xs font-semibold text-slate-800">Equations</h4>
             <code class="equation-line">x⁻ₖ = F xₖ₋₁</code>
@@ -563,17 +645,20 @@
         <article class="panel model-panel">
           <h3 class="text-sm font-semibold text-slate-900">Optimized EKF</h3>
           <p class="mt-1 text-xs leading-5 text-slate-600">Turn-aware kinematics with sparse scalar covariance operations.</p>
-          <p class="mt-1 font-mono text-[11px] text-slate-500">src/models/OptEKF.py</p>
+          <p class="mt-1 font-mono text-[11px] text-slate-500">src/java/research/ekf/OptimizedLightweightFilter.java</p>
           <section class="mt-3 border-t border-slate-200 pt-2">
             <h4 class="text-xs font-semibold text-slate-800">Key optimizations</h4>
             <ul class="innovation-list text-xs">
               <li>Integrates a constant-turn circular arc within each prediction step.</li>
               <li>Uses the innovation equation and a closed-form 2 × 2 inverse, avoiding a general-purpose matrix inversion.</li>
+              <li>Tracks turn-rate uncertainty and its covariance with position, letting measurements adjust future curvature.</li>
+              <li>Blends consecutive position innovations while retaining the current residual for speed and heading updates.</li>
+              <li>Compensates output smoothing with the estimated turn trajectory.</li>
               <li>Adapts measurement weighting and turn response to estimated sensor noise.</li>
               <li>Rejects large isolated residuals and reacquires after consistent nearby readings.</li>
             </ul>
           </section>
-          <pre id="optimizedCode" class="model-code" tabindex="0"><code>Loading Python source…</code></pre>
+          <pre id="optimizedCode" class="model-code" tabindex="0"><code>Loading Java source…</code></pre>
           <div id="optimizedExplanation" class="model-explanation" hidden>
             <h4 class="text-xs font-semibold text-slate-800">Equations</h4>
             <code class="equation-line">S = H P⁻ Hᵀ + R</code>
@@ -582,10 +667,62 @@
             <code class="equation-line">Δx = v Δt s(h) cos(θ + h)</code>
             <code class="equation-line">Δy = v Δt s(h) sin(θ + h)</code>
             <code class="equation-line">θ⁻ₖ = wrap(θₖ₋₁ + ω Δt)</code>
+            <code class="equation-line">ỹₖ = 0.65 yₖ + 0.35 yₖ₋₁</code>
+            <code class="equation-line">p̂ₖ = EMA₀.₈(pₖ) + Δp_turn(0.2 Δt)</code>
             <code class="equation-line">Rₖ ← Rₖ + α (R̂ₖ − Rₖ)</code>
             <code class="equation-line">‖zₖ − p⁻ₖ‖² &gt; 6.25 ⇒ reject measurement</code>
             <h4 class="mt-3 text-xs font-semibold text-slate-800">In plain language</h4>
-            <p class="mt-1 text-xs leading-5 text-slate-600">Predicts motion along the arc implied by current speed, heading, and turn rate instead of assuming a straight step. It estimates measurement noise from the residual, uses that estimate to tune measurement trust and turn responsiveness, and screens large jumps. Three consecutive rejected readings that remain close to one another trigger track reacquisition.</p>
+            <p class="mt-1 text-xs leading-5 text-slate-600">Predicts motion along the arc implied by current speed, heading, and turn rate instead of assuming a straight step. It smooths position residuals while using the current residual to update motion, then compensates output lag with the estimated turn. It adapts measurement trust and screens large jumps; three nearby rejected readings trigger track reacquisition.</p>
+          </div>
+        </article>
+
+        <article class="panel model-panel">
+          <h3 class="text-sm font-semibold text-slate-900">Coordinated-turn UKF</h3>
+          <p class="mt-1 text-xs leading-5 text-slate-600">Five-state constant-turn-rate model with an unscented transform.</p>
+          <p class="mt-1 font-mono text-[11px] text-slate-500">src/java/research/ekf/CoordinatedTurnUKF.java</p>
+          <section class="mt-3 border-t border-slate-200 pt-2">
+            <h4 class="text-xs font-semibold text-slate-800">Key innovations</h4>
+            <ul class="innovation-list text-xs">
+              <li>Propagates sigma points through exact constant-turn arc motion.</li>
+              <li>Uses a circular mean for heading and estimates turn rate as part of the state.</li>
+              <li>Applies a two-dimensional measurement update and rejects isolated large residuals.</li>
+            </ul>
+          </section>
+          <pre id="ukfCode" class="model-code" tabindex="0"><code>Loading Java source…</code></pre>
+          <div id="ukfExplanation" class="model-explanation" hidden>
+            <h4 class="text-xs font-semibold text-slate-800">Equations</h4>
+            <code class="equation-line">x = [pₓ, pᵧ, v, θ, ω]ᵀ</code>
+            <code class="equation-line">pₖ₊₁ = pₖ + v Δt sinc(ω Δt / 2) [cos(θ + ω Δt / 2), sin(θ + ω Δt / 2)]</code>
+            <code class="equation-line">χᵢ = sigma points(x, P);  χᵢ⁻ = f(χᵢ)</code>
+            <code class="equation-line">P⁻ = Σ Wᶜᵢ (χᵢ⁻ − x⁻)(χᵢ⁻ − x⁻)ᵀ + Q</code>
+            <code class="equation-line">K = Pₓz S⁻¹;  x = x⁻ + K(z − z⁻)</code>
+            <h4 class="mt-3 text-xs font-semibold text-slate-800">In plain language</h4>
+            <p class="mt-1 text-xs leading-5 text-slate-600">Tracks position, speed, heading, and turn rate. It predicts multiple nearby states through the nonlinear turning model, then combines their spread to update the estimate without linearizing the transition Jacobian.</p>
+          </div>
+        </article>
+
+        <article class="panel model-panel">
+          <h3 class="text-sm font-semibold text-slate-900">Learned residual smoother</h3>
+          <p class="mt-1 text-xs leading-5 text-slate-600">A downstream corrector and adaptive low-pass stage for the optimized estimate.</p>
+          <p class="mt-1 font-mono text-[11px] text-slate-500">src/java/research/ekf/LearnedResidualSmoother.java</p>
+          <section class="mt-3 border-t border-slate-200 pt-2">
+            <h4 class="text-xs font-semibold text-slate-800">Key innovations</h4>
+            <ul class="innovation-list text-xs">
+              <li>Learns a bounded residual correction from current and previous innovations.</li>
+              <li>Uses a faster smoothing response during turns to limit corner lag.</li>
+              <li>Reports inference and online-training costs separately from EKF latency.</li>
+            </ul>
+          </section>
+          <pre id="smootherCode" class="model-code" tabindex="0"><code>Loading Java source…</code></pre>
+          <div id="smootherExplanation" class="model-explanation" hidden>
+            <h4 class="text-xs font-semibold text-slate-800">Equations</h4>
+            <code class="equation-line">ϕₖ = [1, νₓ/2.5, νᵧ/2.5, νₓ₋₁/2.5, νᵧ₋₁/2.5]</code>
+            <code class="equation-line">r̂ₖ = clip(Wₖ₋₁ ϕₖ, −0.3 m, 0.3 m)</code>
+            <code class="equation-line">sₖ = sₖ₋₁ + α(ωₖ)(x̂ₖ + r̂ₖ − sₖ₋₁)</code>
+            <code class="equation-line">Wₖ = Wₖ₋₁ + η (pₖ − x̂ₖ − Wₖ₋₁ ϕₖ) ϕₖᵀ / (1 + ‖ϕₖ‖²)</code>
+            <code class="equation-line">α = 0.55 when |ω| &lt; 0.5; otherwise α = 0.86</code>
+            <h4 class="mt-3 text-xs font-semibold text-slate-800">In plain language</h4>
+            <p class="mt-1 text-xs leading-5 text-slate-600">Predicts a small correction from the innovation history, then smooths the corrected position. The prediction is made before the current simulator truth trains the weights; the live demo uses that truth only for online evaluation and training. This supervised setup is specific to the simulator.</p>
           </div>
         </article>
       </div>
@@ -597,6 +734,7 @@
     const state = {
       latest: null,
       activeView: "live",
+      showSmoother: false,
       modelSourcesLoaded: false,
       modelSourcesLoading: false
     };
@@ -605,6 +743,8 @@
       measurement: "#a04b00",
       standard: "#0645ad",
       optimized: "#007a5e",
+      ukf: "#7651a1",
+      smoother: "#b04e79",
       grid: "#c5c5c5",
       text: "#303030"
     };
@@ -644,16 +784,20 @@
       document.getElementById("modelSourceStatus").textContent = "Loading model source…";
       Promise.all([
         fetch("/api/model-source/standard"),
-        fetch("/api/model-source/optimized")
+        fetch("/api/model-source/optimized"),
+        fetch("/api/model-source/ukf"),
+        fetch("/api/model-source/smoother")
       ])
         .then(responses => {
           const failed = responses.find(response => !response.ok);
           if (failed) throw new Error(`Model source request failed (${failed.status})`);
           return Promise.all(responses.map(response => response.text()));
         })
-        .then(([standard, optimized]) => {
+        .then(([standard, optimized, ukf, smoother]) => {
           document.querySelector("#standardCode code").textContent = standard;
           document.querySelector("#optimizedCode code").textContent = optimized;
+          document.querySelector("#ukfCode code").textContent = ukf;
+          document.querySelector("#smootherCode code").textContent = smoother;
           state.modelSourcesLoaded = true;
           document.getElementById("modelSourceStatus").textContent = "";
         })
@@ -669,8 +813,12 @@
       const showEquations = document.getElementById("equationView").checked;
       document.getElementById("standardCode").hidden = showEquations;
       document.getElementById("optimizedCode").hidden = showEquations;
+      document.getElementById("ukfCode").hidden = showEquations;
+      document.getElementById("smootherCode").hidden = showEquations;
       document.getElementById("standardExplanation").hidden = !showEquations;
       document.getElementById("optimizedExplanation").hidden = !showEquations;
+      document.getElementById("ukfExplanation").hidden = !showEquations;
+      document.getElementById("smootherExplanation").hidden = !showEquations;
     }
 
     function formatRuntime(value, available) {
@@ -683,6 +831,10 @@
     document.getElementById("path").addEventListener("change", reset);
     document.getElementById("benchmark").addEventListener("change", reset);
     document.getElementById("viewMode").addEventListener("change", refresh);
+    document.getElementById("showSmoother").addEventListener("change", event => {
+      state.showSmoother = event.target.checked;
+      refresh();
+    });
     document.getElementById("glitch").addEventListener("click", () => post("/api/glitch"));
     document.getElementById("stress").addEventListener("click", () => post("/api/stress"));
     document.getElementById("liveTab").addEventListener("click", () => showView("live"));
@@ -725,7 +877,14 @@
     function plotBounds(data, mode, plotWidth, plotHeight) {
       const recentTruth = data.truth.slice(-75);
       const series = mode === "full"
-        ? [data.truth, data.measurement, data.standard, data.optimized]
+        ? [
+            data.truth,
+            data.measurement,
+            data.standard,
+            data.optimized,
+            data.ukf,
+            ...(state.showSmoother ? [data.smoothed] : [])
+          ]
         : [mode === "recent" ? recentTruth : data.truth];
       const points = series.flat();
       const xs = points.map(point => point[0]);
@@ -802,7 +961,7 @@
       ctx.fillText("Y position (m)", 0, 0);
       ctx.restore();
 
-      function drawLine(key, color, widthPx) {
+      function drawLine(key, color, widthPx, dash = []) {
         const points = mode === "recent"
           ? state.latest[key].slice(-75)
           : state.latest[key];
@@ -816,7 +975,9 @@
         ctx.lineWidth = widthPx;
         ctx.lineJoin = "miter";
         ctx.lineCap = "butt";
+        ctx.setLineDash(dash);
         ctx.stroke();
+        ctx.setLineDash([]);
       }
 
       ctx.save();
@@ -834,6 +995,9 @@
       }
       drawLine("truth", colors.truth, 2);
       drawLine(estimateKey, estimateColor, 2.5);
+      if (estimateKey === "optimized" && state.showSmoother) {
+        drawLine("smoothed", colors.smoother, 2.2, [5, 3]);
+      }
       ctx.restore();
 
       const latest = state.latest[estimateKey][state.latest[estimateKey].length - 1];
@@ -913,18 +1077,26 @@
     function drawErrorProfile(data) {
       const standard = positionErrors(data.standard, data.truth);
       const optimized = positionErrors(data.optimized, data.truth);
-      const count = Math.min(standard.length, optimized.length);
+      const ukf = positionErrors(data.ukf, data.truth);
+      const smoothed = positionErrors(data.smoothed, data.truth);
+      const count = Math.min(standard.length, optimized.length, ukf.length);
       const canvas = document.getElementById("errorCanvas");
       const {ctx, width, height, dpr} = setupCanvas(canvas);
       ctx.clearRect(0, 0, width, height);
       ctx.fillStyle = "#ffffff";
       ctx.fillRect(0, 0, width, height);
 
-      const pad = {left: 54, right: 18, top: 24, bottom: 42};
+      const pad = {left: 54, right: 18, top: 38, bottom: 42};
       const plotWidth = width - pad.left - pad.right;
       const plotHeight = height - pad.top - pad.bottom;
       const xMax = Math.max(0.04, (count - 1) * 0.04);
-      const maxError = Math.max(0.1, ...standard, ...optimized);
+      const maxError = Math.max(
+        0.1,
+        ...standard,
+        ...optimized,
+        ...ukf,
+        ...(state.showSmoother ? smoothed : [])
+      );
       const yStep = tickStep(maxError * 1.1);
       const yMax = Math.ceil(maxError * 1.12 / yStep) * yStep;
       const sx = time => pad.left + time / xMax * plotWidth;
@@ -975,6 +1147,8 @@
       ctx.clip();
       drawLine(standard, colors.standard, 2);
       drawLine(optimized, colors.optimized, 2.8);
+      drawLine(ukf, colors.ukf, 2.2);
+      if (state.showSmoother) drawLine(smoothed, colors.smoother, 2.2);
       ctx.restore();
 
       ctx.textAlign = "center";
@@ -985,19 +1159,33 @@
       ctx.fillText("Position error (m)", 0, 0);
       ctx.restore();
       ctx.textAlign = "left";
-      ctx.fillStyle = colors.standard;
-      ctx.fillRect(pad.left + 8, 8, 14, 2);
-      ctx.fillStyle = colors.text;
-      ctx.fillText("Standard", pad.left + 28, 12);
-      ctx.fillStyle = colors.optimized;
-      ctx.fillRect(pad.left + 96, 8, 14, 2.8);
-      ctx.fillStyle = colors.text;
-      ctx.fillText("Optimized", pad.left + 116, 12);
+      let legendX = pad.left + 8;
+      let legendY = 12;
+      function drawLegendItem(label, color) {
+        const itemWidth = 22 + ctx.measureText(label).width;
+        if (legendX + itemWidth > width - pad.right) {
+          legendX = pad.left + 8;
+          legendY += 14;
+        }
+        ctx.fillStyle = color;
+        ctx.fillRect(legendX, legendY - 7, 14, 2);
+        ctx.fillStyle = colors.text;
+        ctx.fillText(label, legendX + 20, legendY);
+        legendX += itemWidth + 10;
+      }
+      drawLegendItem("Standard", colors.standard);
+      drawLegendItem("Optimized", colors.optimized);
+      drawLegendItem("UKF", colors.ukf);
+      if (state.showSmoother) drawLegendItem("Smoothed", colors.smoother);
 
       const standardRmse = historyRmse(data.standard, data.truth);
       const optimizedRmse = historyRmse(data.optimized, data.truth);
+      const ukfRmse = historyRmse(data.ukf, data.truth);
+      const smoothedRmse = historyRmse(data.smoothed, data.truth);
       const standardJitter = stepJitter(data.standard, data.truth);
       const optimizedJitter = stepJitter(data.optimized, data.truth);
+      const ukfJitter = stepJitter(data.ukf, data.truth);
+      const smoothedJitter = stepJitter(data.smoothed, data.truth);
       let optimizedWins = 0;
       for (let index = 0; index < count; index++) {
         if (optimized[index] < standard[index]) optimizedWins++;
@@ -1006,6 +1194,26 @@
         standardJitter.toFixed(4) + " m/update";
       document.getElementById("optimizedJitter").textContent =
         optimizedJitter.toFixed(4) + " m/update";
+      document.getElementById("smootherRmse").textContent =
+        smoothedRmse.toFixed(4) + " m";
+      document.getElementById("smootherJitter").textContent =
+        smoothedJitter.toFixed(4) + " m/update";
+      document.getElementById("smootherLatency").textContent =
+        data.smoother_ms.toFixed(4) + " ms";
+      document.getElementById("smootherInference").textContent =
+        data.smoother_inference_ms.toFixed(4) + " ms";
+      document.getElementById("smootherTraining").textContent =
+        data.smoother_training_ms.toFixed(4) + " ms";
+      document.getElementById("smootherAccuracy").textContent =
+        relativeDifference(optimizedRmse, smoothedRmse);
+      renderLeaderboard(data, {
+        standardRmse,
+        optimizedRmse,
+        ukfRmse,
+        standardJitter,
+        optimizedJitter,
+        ukfJitter
+      });
       document.getElementById("rmseGain").textContent =
         standardRmse > 1e-9
           ? Math.abs((standardRmse - optimizedRmse) / standardRmse * 100).toFixed(0) + "%"
@@ -1016,6 +1224,131 @@
         `Optimized is closer to reference in ${(optimizedWins / count * 100).toFixed(0)}% of ${count} samples. Step jitter is ${relativeDifference(standardJitter, optimizedJitter)} relative to standard.`;
     }
 
+    function renderLeaderboard(data, metrics) {
+      const models = [
+        {
+          name: "Standard",
+          latency: data.standard_live_ms,
+          runtime: data.standard_live_runtime_ms
+        },
+        {
+          name: "Optimized",
+          latency: data.optimized_live_ms,
+          runtime: data.optimized_live_runtime_ms
+        },
+        {name: "Ukf", latency: data.ukf_ms, runtime: data.ukf_runtime_ms}
+      ];
+      const rows = [
+        {
+          suffix: "Rmse",
+          values: [metrics.standardRmse, metrics.optimizedRmse, metrics.ukfRmse],
+          unit: "m",
+          decimals: 3
+        },
+        {
+          suffix: "Jitter",
+          values: [metrics.standardJitter, metrics.optimizedJitter, metrics.ukfJitter],
+          unit: "m/update",
+          decimals: 3
+        },
+        {
+          suffix: "Latency",
+          values: models.map(model => model.latency),
+          unit: "ms",
+          decimals: 4
+        },
+        {
+          suffix: "Runtime",
+          values: models.map(model => model.runtime),
+          unit: "ms",
+          decimals: 3
+        }
+      ];
+      for (const row of rows) {
+        row.values.forEach((value, index) => {
+          const cell = document.getElementById(`leader${models[index].name}${row.suffix}`);
+          if (typeof value !== "number" || !Number.isFinite(value)) {
+            cell.textContent = "Not reported";
+            cell.classList.remove("leaderboard-best");
+            return;
+          }
+          const rank = 1 + row.values.filter(other =>
+            typeof other === "number" && Number.isFinite(other) && other < value - 1e-12
+          ).length;
+          cell.textContent = `${value.toFixed(row.decimals)} ${row.unit} · #${rank}`;
+          cell.classList.toggle("leaderboard-best", rank === 1);
+        });
+      }
+      document.getElementById("leaderboardWindow").textContent =
+        `Live synthetic values: error and jitter use the last ${data.truth.length} samples; latency uses the last 80 calls; runtime is since reset. Lower ranks first.`;
+    }
+
+    function renderSourceMetrics(data) {
+      const summary = document.getElementById("sourceRankSummary");
+      if (data.benchmark) {
+        for (const id of [
+          "sourceLatencyValue", "sourceRmseValue", "sourceJitterValue", "sourceRuntimeValue"
+        ]) {
+          document.getElementById(id).textContent = "Unavailable";
+        }
+        for (const id of [
+          "sourceLatencyCopy", "sourceRmseCopy", "sourceJitterCopy", "sourceRuntimeCopy"
+        ]) {
+          document.getElementById(id).textContent =
+            "Comparable live Java values require a live trajectory.";
+        }
+        summary.textContent =
+          "Live ranks are unavailable in reported-benchmark mode; select a live trajectory for comparable Java measurements.";
+        return;
+      }
+
+      const values = {
+        rmse: [data.standard_rmse, data.optimized_rmse, data.ukf_rmse],
+        jitter: [data.standard_jitter, data.optimized_jitter, data.ukf_jitter],
+        latency: [data.standard_live_ms, data.optimized_live_ms, data.ukf_ms],
+        runtime: [
+          data.standard_live_runtime_ms,
+          data.optimized_live_runtime_ms,
+          data.ukf_runtime_ms
+        ]
+      };
+      const metricKeys = ["rmse", "jitter", "latency", "runtime"];
+      const labels = ["RMSE", "jitter", "latency", "runtime"];
+      const ranks = metricKeys.map(key => {
+        const row = values[key];
+        const optimized = row[1];
+        if (typeof optimized !== "number" || !Number.isFinite(optimized)) return null;
+        return 1 + row.filter((value, index) =>
+          index !== 1 && typeof value === "number" &&
+          Number.isFinite(value) && value < optimized - 1e-12
+        ).length;
+      });
+      const ranked = ranks.filter(rank => rank !== null);
+      const firstCount = ranked.filter(rank => rank === 1).length;
+      summary.textContent =
+        `Optimized EKF ranks first in ${firstCount} of ${ranked.length} live metrics; lower is better. ` +
+        labels.map((label, index) =>
+          `${label} #${ranks[index] === null ? "—" : ranks[index]}`
+        ).join(" · ") + ".";
+
+      document.getElementById("sourceLatencyValue").textContent =
+        `${data.optimized_live_ms.toFixed(4)} ms`;
+      document.getElementById("sourceLatencyCopy").textContent =
+        `Optimized mean latency; standard ${data.standard_live_ms.toFixed(4)} ms, UKF ${data.ukf_ms.toFixed(4)} ms`;
+      document.getElementById("sourceRmseValue").textContent =
+        `${data.optimized_rmse.toFixed(4)} m`;
+      document.getElementById("sourceRmseCopy").textContent =
+        `Optimized RMSE; standard ${data.standard_rmse.toFixed(4)} m, UKF ${data.ukf_rmse.toFixed(4)} m`;
+      document.getElementById("sourceJitterValue").textContent =
+        `${data.optimized_jitter.toFixed(4)} m/update`;
+      document.getElementById("sourceJitterCopy").textContent =
+        `Optimized jitter; standard ${data.standard_jitter.toFixed(4)} m, UKF ${data.ukf_jitter.toFixed(4)} m`;
+      document.getElementById("sourceRuntimeValue").textContent =
+        `${data.optimized_live_runtime_ms.toFixed(3)} ms`;
+      document.getElementById("sourceRuntimeCopy").textContent =
+        `Optimized total; standard ${data.standard_live_runtime_ms.toFixed(3)} ms, UKF ${data.ukf_runtime_ms.toFixed(3)} ms`;
+    }
+
     function refresh() {
       fetch("/api/state")
         .then(response => {
@@ -1023,6 +1356,9 @@
           return response.json();
         })
         .then(data => {
+          if (!Array.isArray(data.ukf) || !Array.isArray(data.smoothed)) {
+            throw new Error("Restart the dashboard server to load the UKF and smoother.");
+          }
           state.latest = data;
           const hasRuntimeMetrics = Object.prototype.hasOwnProperty.call(data, "standard_runtime_ms") &&
             Object.prototype.hasOwnProperty.call(data, "optimized_runtime_ms");
@@ -1043,8 +1379,8 @@
           document.getElementById("standardError").textContent = data.standard_error.toFixed(3) + " m";
           document.getElementById("optimizedError").textContent = data.optimized_error.toFixed(3) + " m";
           document.getElementById("benchmarkNote").textContent = data.benchmark
-            ? "Reported average latency and RMSE are shown in the table. Total runtime is not reported; current error, step jitter, and plots remain live synthetic results."
-            : `Mean step latency averages the last 80 model calls. ${hasRuntimeMetrics ? "Total runtime sums model calls since reset; simulation and rendering time are excluded." : "Total runtime is unavailable until the dashboard server is restarted."} RMSE and step jitter use the displayed history.`;
+            ? "Reported standard/optimized averages are shown here. The three-model leaderboard and smoother results remain live synthetic measurements."
+            : `Mean step latency averages the last 80 model calls. ${hasRuntimeMetrics ? "Filter runtime sums model calls since reset; simulation, rendering, and smoother work are excluded." : "Total runtime is unavailable until the dashboard server is restarted."} RMSE and step jitter use the displayed history.`;
           document.getElementById("requestStatus").textContent = hasRuntimeMetrics
             ? ""
             : "Runtime metrics unavailable. Restart the dashboard server to load the updated backend.";
@@ -1057,6 +1393,7 @@
             : data.gated
             ? "mt-2 text-sm font-semibold text-amber-800"
             : "mt-2 text-sm font-semibold text-optimized";
+          renderSourceMetrics(data);
           if (state.activeView === "models") return;
           const viewMode = document.getElementById("viewMode").value;
           const standardCanvas = document.getElementById("standardCanvas");
@@ -1065,6 +1402,7 @@
           const bounds = plotBounds(data, viewMode, plotWidth, plotHeight);
           const standardView = plot("standardCanvas", "standard", colors.standard, bounds, viewMode);
           const optimizedView = plot("optimizedCanvas", "optimized", colors.optimized, bounds, viewMode);
+          const ukfView = plot("ukfCanvas", "ukf", colors.ukf, bounds, viewMode);
           drawErrorProfile(data);
           document.getElementById("standardViewStatus").textContent = standardView.outside
             ? `Latest estimate is beyond this view: (${standardView.point[0].toFixed(2)}, ${standardView.point[1].toFixed(2)}) m.`
@@ -1072,11 +1410,14 @@
           document.getElementById("optimizedViewStatus").textContent = optimizedView.outside
             ? `Latest estimate is beyond this view: (${optimizedView.point[0].toFixed(2)}, ${optimizedView.point[1].toFixed(2)}) m.`
             : "Latest estimate is within the displayed range.";
+          document.getElementById("ukfViewStatus").textContent = ukfView.outside
+            ? `Latest estimate is beyond this view: (${ukfView.point[0].toFixed(2)}, ${ukfView.point[1].toFixed(2)}) m.`
+            : "Latest estimate is within the displayed range.";
           document.getElementById("viewDescription").textContent = viewMode === "recent"
-            ? "Last 3 seconds, framed by the reference; both panels share the same scale."
+            ? "Last 3 seconds, framed by the reference; all three panels share the same scale."
             : viewMode === "track"
             ? "Full trajectory, framed by the reference; off-scale estimates are marked."
-            : "Full extent of the reference, measurements, and both estimates on a shared scale.";
+            : "Full extent of the reference, measurements, and all three estimates on a shared scale.";
         })
         .catch(error => {
           document.getElementById("requestStatus").textContent = error.message;

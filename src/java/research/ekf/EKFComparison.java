@@ -21,8 +21,13 @@ public final class EKFComparison {
     private final Deque<double[]> measurements = new ArrayDeque<>();
     private final Deque<double[]> standardEstimates = new ArrayDeque<>();
     private final Deque<double[]> optimizedEstimates = new ArrayDeque<>();
+    private final Deque<double[]> ukfEstimates = new ArrayDeque<>();
+    private final Deque<double[]> smoothedEstimates = new ArrayDeque<>();
     private final List<Double> standardTimesMs = new ArrayList<>();
     private final List<Double> optimizedTimesMs = new ArrayList<>();
+    private final List<Double> ukfTimesMs = new ArrayList<>();
+    private final List<Double> smootherInferenceTimesMs = new ArrayList<>();
+    private final List<Double> smootherTrainingTimesMs = new ArrayList<>();
 
     private String pathName;
     private boolean benchmark;
@@ -30,8 +35,12 @@ public final class EKFComparison {
     private Random random;
     private StandardEKF standardFilter;
     private OptimizedLightweightFilter optimizedFilter;
+    private CoordinatedTurnUKF ukfFilter;
+    private LearnedResidualSmoother smoother;
     private long standardRuntimeNs;
     private long optimizedRuntimeNs;
+    private long ukfRuntimeNs;
+    private long smootherRuntimeNs;
     private int accepted;
     private int rejected;
     private int glitches;
@@ -56,20 +65,31 @@ public final class EKFComparison {
             random = new Random(19);
             standardFilter = new StandardEKF(DT);
             optimizedFilter = new OptimizedLightweightFilter(DT);
+            ukfFilter = new CoordinatedTurnUKF(DT);
+            smoother = new LearnedResidualSmoother();
             double[] first = pathAt(pathName, 0.0);
             optimizedFilter.setInitialPosition(first);
             truth.clear();
             measurements.clear();
             standardEstimates.clear();
             optimizedEstimates.clear();
+            ukfEstimates.clear();
+            smoothedEstimates.clear();
             append(truth, first);
             append(measurements, first);
             append(standardEstimates, first);
             append(optimizedEstimates, first);
+            append(ukfEstimates, first);
+            append(smoothedEstimates, first);
             standardTimesMs.clear();
             optimizedTimesMs.clear();
+            ukfTimesMs.clear();
+            smootherInferenceTimesMs.clear();
+            smootherTrainingTimesMs.clear();
             standardRuntimeNs = 0;
             optimizedRuntimeNs = 0;
+            ukfRuntimeNs = 0;
+            smootherRuntimeNs = 0;
             accepted = 0;
             rejected = 0;
             glitches = 0;
@@ -152,12 +172,37 @@ public final class EKFComparison {
                 accepted++;
             }
 
+            started = System.nanoTime();
+            double[] ukfEstimate = ukfFilter.step(measurement, time);
+            long ukfElapsedNs = System.nanoTime() - started;
+            ukfRuntimeNs += ukfElapsedNs;
+            ukfTimesMs.add(ukfElapsedNs / 1_000_000.0);
+
+            double[] smootherInnovation = {innovationX, innovationY};
+            double[] smoothedEstimate = smoother.step(
+                optimizedEstimate,
+                smootherInnovation,
+                currentTruth,
+                optimizedFilter.turnRate(),
+                !lastGated
+            );
+            long inferenceNs = smoother.lastInferenceNanos();
+            long trainingNs = smoother.lastTrainingNanos();
+            smootherRuntimeNs += inferenceNs + trainingNs;
+            smootherInferenceTimesMs.add(inferenceNs / 1_000_000.0);
+            smootherTrainingTimesMs.add(trainingNs / 1_000_000.0);
+
             append(truth, currentTruth);
             append(measurements, measurement);
             append(standardEstimates, standardEstimate);
             append(optimizedEstimates, optimizedEstimate);
+            append(ukfEstimates, ukfEstimate);
+            append(smoothedEstimates, smoothedEstimate);
             trimTimes(standardTimesMs);
             trimTimes(optimizedTimesMs);
+            trimTimes(ukfTimesMs);
+            trimTimes(smootherInferenceTimesMs);
+            trimTimes(smootherTrainingTimesMs);
             turnFrames = Math.max(0, turnFrames - 1);
             stepIndex++;
         }
@@ -167,6 +212,12 @@ public final class EKFComparison {
         synchronized (lock) {
             double standardMs = mean(standardTimesMs);
             double optimizedMs = mean(optimizedTimesMs);
+            double standardLiveMs = standardMs;
+            double optimizedLiveMs = optimizedMs;
+            double ukfMs = mean(ukfTimesMs);
+            double smootherInferenceMs = mean(smootherInferenceTimesMs);
+            double smootherTrainingMs = mean(smootherTrainingTimesMs);
+            double smootherMs = smootherInferenceMs + smootherTrainingMs;
             double standardRmse = benchmark
                 ? BENCHMARK_STANDARD_RMSE
                 : rmse(standardEstimates, truth);
@@ -175,6 +226,8 @@ public final class EKFComparison {
                 : rmse(optimizedEstimates, truth);
             double standardError = distance(lastPoint(standardEstimates), lastPoint(truth));
             double optimizedError = distance(lastPoint(optimizedEstimates), lastPoint(truth));
+            double ukfError = distance(lastPoint(ukfEstimates), lastPoint(truth));
+            double smootherError = distance(lastPoint(smoothedEstimates), lastPoint(truth));
 
             if (benchmark) {
                 standardMs = BENCHMARK_STANDARD_MS;
@@ -192,8 +245,16 @@ public final class EKFComparison {
             appendPointsField(json, "measurement", measurements);
             appendPointsField(json, "standard", standardEstimates);
             appendPointsField(json, "optimized", optimizedEstimates);
+            appendPointsField(json, "ukf", ukfEstimates);
+            appendPointsField(json, "smoothed", smoothedEstimates);
             appendNumberField(json, "standard_ms", standardMs);
             appendNumberField(json, "optimized_ms", optimizedMs);
+            appendNumberField(json, "standard_live_ms", standardLiveMs);
+            appendNumberField(json, "optimized_live_ms", optimizedLiveMs);
+            appendNumberField(json, "ukf_ms", ukfMs);
+            appendNumberField(json, "smoother_ms", smootherMs);
+            appendNumberField(json, "smoother_inference_ms", smootherInferenceMs);
+            appendNumberField(json, "smoother_training_ms", smootherTrainingMs);
             appendNullableNumberField(
                 json,
                 "standard_runtime_ms",
@@ -204,10 +265,26 @@ public final class EKFComparison {
                 "optimized_runtime_ms",
                 benchmark ? null : optimizedRuntimeNs / 1_000_000.0
             );
+            appendNumberField(json, "standard_live_runtime_ms", standardRuntimeNs / 1_000_000.0);
+            appendNumberField(json, "optimized_live_runtime_ms", optimizedRuntimeNs / 1_000_000.0);
+            appendNullableNumberField(json, "ukf_runtime_ms", ukfRuntimeNs / 1_000_000.0);
+            appendNullableNumberField(
+                json,
+                "smoother_runtime_ms",
+                smootherRuntimeNs / 1_000_000.0
+            );
             appendNumberField(json, "standard_rmse", standardRmse);
             appendNumberField(json, "optimized_rmse", optimizedRmse);
+            appendNumberField(json, "ukf_rmse", rmse(ukfEstimates, truth));
+            appendNumberField(json, "standard_jitter", jitter(standardEstimates, truth));
+            appendNumberField(json, "optimized_jitter", jitter(optimizedEstimates, truth));
+            appendNumberField(json, "ukf_jitter", jitter(ukfEstimates, truth));
+            appendNumberField(json, "smoothed_rmse", rmse(smoothedEstimates, truth));
             appendNumberField(json, "standard_error", standardError);
             appendNumberField(json, "optimized_error", optimizedError);
+            appendNumberField(json, "ukf_error", ukfError);
+            appendNumberField(json, "smoothed_error", smootherError);
+            json.append(",\"smoother_samples\":").append(smoother.sampleCount());
             appendNumberField(json, "residual", lastResidual);
             json.append(",\"gated\":").append(lastGated);
             json.append(",\"reacquired\":").append(lastReacquired);
@@ -284,9 +361,35 @@ public final class EKFComparison {
             double dx = estimate[0] - actual[0];
             double dy = estimate[1] - actual[1];
             sum += dx * dx + dy * dy;
-            count += 2;
+            count++;
         }
         return count == 0 ? 0.0 : Math.sqrt(sum / count);
+    }
+
+    private static double jitter(Deque<double[]> estimates, Deque<double[]> reference) {
+        var estimateIterator = estimates.iterator();
+        var referenceIterator = reference.iterator();
+        if (!estimateIterator.hasNext() || !referenceIterator.hasNext()) {
+            return 0.0;
+        }
+
+        double[] previousEstimate = estimateIterator.next();
+        double[] previousReference = referenceIterator.next();
+        double sum = 0.0;
+        int count = 0;
+        while (estimateIterator.hasNext() && referenceIterator.hasNext()) {
+            double[] estimate = estimateIterator.next();
+            double[] actual = referenceIterator.next();
+            double dx = (estimate[0] - previousEstimate[0])
+                - (actual[0] - previousReference[0]);
+            double dy = (estimate[1] - previousEstimate[1])
+                - (actual[1] - previousReference[1]);
+            sum += Math.hypot(dx, dy);
+            previousEstimate = estimate;
+            previousReference = actual;
+            count++;
+        }
+        return count == 0 ? 0.0 : sum / count;
     }
 
     private static double distance(double[] left, double[] right) {
